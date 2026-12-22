@@ -1,68 +1,126 @@
+<div align="center">
+
+<img src="docs/controller-3d.webp" width="720" alt="A blue and black game controller turning in 3D, its right stick going round">
+
 # Virtual Joystick
 
-<img src="assets/icon.png" width="160" alt="Virtual Joystick logo: a blue game controller">
+**A game controller for Windows that you don't need to own.**
+Your PC sees a real Xbox 360 or PS4 controller. You move it with your mouse, your keyboard, or a timer.
 
-A free virtual game controller for Windows. Your PC sees a real Xbox 360 or PS4
-controller, and you drive it with your mouse, your keyboard, or a timer. It keeps
-working while you are in another window.
+[**Download for Windows**](https://github.com/VITALITY-77/virtual-joystick/releases/latest) ·
+[Install](#install) · [How it works](#how-it-works) · [Automatic timer](#set-an-automatic-timer) · [Settings](#settings) · [Help](#something-not-working)
 
-![The Controller page](assets/screenshot.png)
+</div>
+
+![The Controller page: the controller in the middle, a label for every button around it](docs/controller.webp)
+
+## What it can do
+
+- **Play with the mouse.** Drag the sticks and hold the buttons on screen.
+- **Play with the keyboard.** Give any controller button a key, in any game that supports controllers.
+- **Press buttons on a timer.** For example: turn the right stick for 3 seconds, every 4 minutes.
+- **Be an Xbox 360 or a PS4 controller.** Switch in Settings.
+- **Keep working in the background.** Hotkeys, keys and timers go on while the app is minimized.
+- **Stop at once.** `F10` lets go of everything.
+
+It is free, open source, and one small exe. No account, no ads, and it never goes online.
 
 ## Install
 
-1. Install the free **ViGEmBus** driver once, from
-   <https://github.com/nefarius/ViGEmBus/releases> (it asks for administrator
-   rights). Windows cannot create a virtual controller without a driver. The
-   project is retired, but its last release still works.
-2. Download `virtual-joystick.exe` from this project's **Releases** page and put
-   it in a folder of its own. It keeps its settings next to itself.
-3. Open it. A green **Connected** means your controller is plugged in.
+1. **Get the driver (once).** Download and run the newest `ViGEmBus` setup from
+   [its releases page](https://github.com/nefarius/ViGEmBus/releases/latest). Windows needs it to
+   create a virtual controller. It asks for administrator rights.
+   The driver is no longer updated, but this last version still works.
+2. **Get the app.** Download `virtual-joystick.exe` from
+   [Releases](https://github.com/VITALITY-77/virtual-joystick/releases/latest) and put it in a folder
+   of its own, because it saves its settings next to itself.
+3. **Open it.** A green **Connected** at the top means the controller is plugged in.
 
-Windows may warn about an unknown publisher, because the exe is not signed. You can
-also build it yourself, see [Build](#build).
+> [!NOTE]
+> Windows may say **"Windows protected your PC"**, because the exe is not signed. Click **More info**,
+> then **Run anyway**. If you would rather not, you can [build it yourself](#build).
 
-## Using it
+To remove it, close the app and delete its folder. The driver is in Windows' list of installed apps.
 
-- **Controller** page: drag the sticks, hold the buttons. The pad also mirrors
-  what the keyboard and automation are sending. Click any label (for example
-  LEFT TRIGGER), then press a key to bind it.
-- **Keyboard** page: all bindings in a list. Most keys work; Esc cancels and
-  cannot be bound. Mapping works in every window except administrator ones (see
-  below). Diagonals are normalised, opposite stick directions cancel.
-- **Automation** page: timed actions. Pick a control, how long to hold it, and how
-  long to wait before the next time (fixed or random). Times can be typed as
-  `4 min`, `4:30`, `3.77 s` or `500 ms`, and a countdown shows the next press.
-- **Settings** page: global hotkeys, controller type (Xbox 360 or PS4), keep the
-  window on top, activity log.
+## How it works
 
-| Default hotkey | Action |
+```mermaid
+flowchart LR
+    M[Mouse on the<br>on-screen controller] --> V
+    K[Your keyboard] --> V
+    T[Timer] --> V
+    V[Virtual Joystick] --> D[ViGEmBus driver] --> G[Your game sees<br>a normal controller]
+```
+
+You can use all three at the same time. The controller on screen always shows what is being sent.
+
+### Use your keyboard
+
+![The Keyboard page: a list of keys and the controller button each one presses](docs/keyboard.webp)
+
+1. Open **Keyboard**. The usual keys are already set, such as `W` `A` `S` `D` for the left stick.
+2. Click a key to change it, then press the new one. `Esc` cancels.
+3. Turn on **Keyboard mapping**, or press `F8` in the game.
+
+You can also click a label on the **Controller** page, such as *LEFT TRIGGER*, and press a key.
+
+## Set an automatic timer
+
+![The controller page while a timer counts down to zero and then turns the right stick](docs/timer.webp)
+
+![The Automation page with two timed actions and their countdowns](docs/automation.webp)
+
+1. Open **Automation** and click **+ Add timed action**.
+2. **Pick what to press**, for example *Right stick right* to turn the camera.
+3. **Hold for**: how long to press it, up to 60 seconds.
+4. **then wait**: how long until the next press, up to 24 hours. Tick **random time** to wait
+   a different time each round, between two limits.
+5. Turn on **Automation**, or press `F9` in the game. The countdown shows when the next press comes.
+
+Click a time to type it: `4 min`, `4:30`, `3.77 s` and `500 ms` all work. You can also drag it left or right.
+Add as many actions as you like, up to 64; each has its own timer.
+
+> [!TIP]
+> **A full turn of the camera:** set *Right stick right*, **wait** `10 s` for now, and change **Hold for**
+> until your character turns exactly once. Every game turns at its own speed. Then set the wait you want.
+
+## Settings
+
+![The Settings page: controller type, hotkeys, window options and the activity list](docs/settings.webp)
+
+| Setting | What it does |
 |---|---|
-| `F8` | Keyboard mapping on/off |
-| `F9` | Automation on/off |
-| `F10` | Panic: both off, controller released |
+| **Controller type** | *Xbox 360* works in most games. Choose *PS4* if the game stops listening when you alt-tab, as FiveM does. |
+| **Global hotkeys** | Click one and press the key you want instead. |
+| **Keep this window on top** | The app stays visible over other windows. |
+| **Keyboard mapping on at startup** | Your keys work as soon as the app opens. |
 
-Turning a source off releases whatever it held. Panic releases everything, even
-while the app waits for a new key, and leaves the controller plugged in.
-Disconnect and closing the app send a neutral report and unplug it.
+| Hotkey | Action |
+|---|---|
+| `F8` | Keyboard mapping on or off |
+| `F9` | Automation on or off |
+| `F10` | Panic: both off, everything released |
 
-Settings are saved next to the exe in `virtual-joystick.toml`. A file that cannot
-be read is kept as `virtual-joystick.toml.bad`.
+Settings are saved by themselves in `virtual-joystick.toml`, next to the exe.
 
-## Limits worth knowing
+## Something not working?
 
-- Windows does not deliver keystrokes to this app while an administrator
-  (elevated) window has focus, so keyboard bindings and hotkeys, including the
-  Panic key, stop working there. The on-screen Panic button still works. Run
-  Virtual Joystick as administrator to match an elevated game or tool.
+| Problem | What to do |
+|---|---|
+| **Driver not installed** | Do step 1 of [Install](#install), then press **Connect**. |
+| **Not connected** | Press **Connect**. If it keeps failing, restart Windows. |
+| **The game stops listening when I alt-tab** | Choose **PS4** in Settings. Some games ignore every controller in the background; the app cannot change that. |
+| **Keys and hotkeys do nothing in one game** | That game runs as administrator, and Windows hides its keys from other apps. Run Virtual Joystick as administrator too. The Panic button on screen always works. |
+| **My settings are gone** | If the settings file is damaged, the app keeps it as `virtual-joystick.toml.bad` and starts with defaults. |
 
-- Many games ignore or pause controller input while their window is not in the
-  foreground. The virtual pad itself always works; whether a given game reads it
-  in the background is up to that game. If a game stops listening when you
-  alt-tab, choose the PS4 type on the Settings page: FiveM ignores an Xbox
-  controller without focus but was tested to accept a PS4 one.
-- The controller is a normal, visible virtual device and the app does nothing
-  to hide itself or touch other programs. Do not use it where a game or service
-  forbids controller automation or virtual input devices.
+Still stuck? [Open an issue](https://github.com/VITALITY-77/virtual-joystick/issues).
+
+## Fair play and privacy
+
+- The controller is a normal, visible virtual device. The app does not hide itself or touch other programs.
+  **Do not use it where a game or server forbids automation or virtual controllers.**
+- To react to your keys, the app sees every key press. It only checks them against your keys and hotkeys.
+  Nothing you type is saved or sent anywhere.
 
 ## Build
 
@@ -70,7 +128,7 @@ be read is kept as `virtual-joystick.toml.bad`.
 cargo build --release
 ```
 
-Needs Rust stable plus either the MSVC C++ build tools (preferred for release
+Needs [Rust](https://rustup.rs) stable plus either the MSVC C++ build tools (preferred for release
 builds) or a MinGW toolchain with the `x86_64-pc-windows-gnu` target.
 Output: `target\release\virtual-joystick.exe`. Tests: `cargo test`.
 
@@ -82,7 +140,7 @@ user with Desktop and Start menu shortcuts.
 - `main.rs` window setup.
 - `ui.rs`, `padview.rs` the interface, theme and on-screen pad.
 - `glass.rs` the backdrop and glass panels. Own code; the look is inspired by [Liquid Glass UI](https://github.com/bilalgursen/liquid-glass).
-- `assets/` the controller picture and the script that renders it (`python render_pad.py`, needs numpy and Pillow); `make_icon.py` draws the logo from it.
+- `assets/` the controller picture and the script that renders it (`python render_pad.py`, needs numpy and Pillow); `make_icon.py` draws the logo and `make_spin.py` the turning controller above from it.
 - `engine.rs` one thread that owns the pad: merges on-screen, keyboard and
   automation input, sleeps on a channel until something happens.
 - `hook.rs` system-wide keyboard listener (low-level hook, event driven).
