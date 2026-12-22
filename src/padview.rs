@@ -1,4 +1,4 @@
-//! The on-screen controller: a black-to-blue DualSense picture (assets/pad.png,
+//! The on-screen controller: a black-to-blue picture (assets/pad.png,
 //! rendered by assets/render_pad.py) with live sticks and lit buttons on top. It shows
 //! what the virtual pad is really sending and lets the mouse drive it. The
 //! virtual device is an Xbox 360 pad, so cross/circle/square/triangle send A/B/X/Y.

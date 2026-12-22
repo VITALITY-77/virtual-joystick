@@ -138,7 +138,10 @@ impl Look {
 }
 
 fn card(ui: &mut Ui, look: &Look, add: impl FnOnce(&mut Ui)) {
-    look.card(ui, 15, GLASS, add);
+    look.card(ui, 15, GLASS, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.vertical(add); // columns stretch the gaps between words, this does not
+    });
 }
 
 fn error_card(ui: &mut Ui, look: &Look, add: impl FnOnce(&mut Ui)) {
@@ -177,6 +180,37 @@ fn control_combo(ui: &mut Ui, salt: (&str, usize), control: &mut Control) -> boo
 
 fn caption(text: &str) -> RichText {
     RichText::new(text).size(12.0).color(MUTED)
+}
+
+/// 90.0 -> "1 min 30 s", 240.0 -> "4 min", 2.5 -> "2.5 s".
+fn show_secs(secs: f64) -> String {
+    let secs = (secs * 100.0).round() / 100.0;
+    let (min, rest) = ((secs / 60.0).floor(), (secs % 60.0 * 100.0).round() / 100.0);
+    match (min > 0.0, rest > 0.0) {
+        (true, true) => format!("{min} min {rest} s"),
+        (true, false) => format!("{min} min"),
+        _ => format!("{rest} s"),
+    }
+}
+
+/// Reads "240", "240 s", "500 ms", "4 min", "4 min 30 s" and "4:30".
+fn read_secs(text: &str) -> Option<f64> {
+    let text = text.trim().to_lowercase().replace(',', ".");
+    let number = |s: &str| s.trim().parse::<f64>().ok().filter(|n| n.is_finite() && *n >= 0.0);
+    if let Some(ms) = text.strip_suffix("ms") {
+        return number(ms).map(|ms| ms / 1000.0);
+    }
+    if let Some((min, secs)) = text.split_once(':').or_else(|| text.split_once('m')) {
+        let secs = secs.trim_start_matches(char::is_alphabetic).trim_end_matches(char::is_alphabetic).trim();
+        return Some(number(min)? * 60.0 + if secs.is_empty() { 0.0 } else { number(secs)? });
+    }
+    number(text.trim_end_matches(char::is_alphabetic))
+}
+
+/// Time left as m:ss, rounded up so that it ends on 0:01.
+fn countdown(at: Instant) -> String {
+    let left = at.saturating_duration_since(Instant::now()).as_secs_f64().ceil() as u64;
+    format!("{}:{:02}", left / 60, left % 60)
 }
 
 /// iOS-style switch. Returns true when clicked.
@@ -443,7 +477,8 @@ impl App {
             ("AUTOMATION", st.automation_on, &self.cfg.automation_hotkey),
         ].into_iter().enumerate() {
             let r = Rect::from_center_size(pos2(c, full.top() + 73.0 + i as f32 * 31.0), vec2(230.0, 26.0));
-            let label = format!("{label}: {}   {key}", if on { "ON" } else { "OFF" });
+            let left = (i == 1 && on).then(|| st.next.iter().flatten().min()).flatten().map_or(String::new(), |at| format!("  {}", countdown(*at)));
+            let label = format!("{label}: {}{left}   {key}", if on { "ON" } else { "OFF" });
             let (color, tint) = if on { (Color32::WHITE, GLASS_ON) } else { (CYAN, GLASS_OFF) };
             if pill_button(ui, look, Some(r), RichText::new(label).size(14.0).color(color), tint).clicked() {
                 self.engine.send(if i == 0 { Msg::SetKeyboard(!on) } else { Msg::SetAutomation(!on) });
@@ -606,24 +641,30 @@ impl App {
             let mut remove = None;
             let mut changed = false;
             egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
-                egui::Grid::new("bindings").num_columns(3).spacing([14.0, 8.0]).show(ui, |ui| {
-                    ui.label(caption("KEY"));
-                    ui.label(caption("PRESSES"));
-                    ui.label("");
-                    ui.end_row();
-                    if let Some(target @ Rebind::New(control)) = self.rebind {
+                if let Some(target @ Rebind::New(control)) = self.rebind {
+                    ui.horizontal(|ui| {
                         self.key_button(ui, target, "");
                         ui.label(control.label());
-                        ui.end_row();
-                    }
-                    for i in 0..self.cfg.bindings.len() {
-                        let key = self.cfg.bindings[i].key.clone();
-                        self.key_button(ui, Rebind::Binding(i), &key);
-                        changed |= control_combo(ui, ("bind", i), &mut self.cfg.bindings[i].control);
-                        if remove_icon(ui).on_hover_text("Remove this binding").clicked() {
-                            remove = Some(i);
-                        }
-                        ui.end_row();
+                    });
+                }
+                let half = self.cfg.bindings.len().div_ceil(2);
+                ui.columns(2, |cols| {
+                    for (c, ui) in cols.iter_mut().enumerate() {
+                        egui::Grid::new(("bindings", c)).num_columns(3).spacing([10.0, 8.0]).show(ui, |ui| {
+                            ui.label(caption("KEY"));
+                            ui.label(caption("PRESSES"));
+                            ui.label("");
+                            ui.end_row();
+                            for i in (0..self.cfg.bindings.len()).skip(c * half).take(half) {
+                                let key = self.cfg.bindings[i].key.clone();
+                                self.key_button(ui, Rebind::Binding(i), &key);
+                                changed |= control_combo(ui, ("bind", i), &mut self.cfg.bindings[i].control);
+                                if remove_icon(ui).on_hover_text("Remove this binding").clicked() {
+                                    remove = Some(i);
+                                }
+                                ui.end_row();
+                            }
+                        });
                     }
                 });
             });
@@ -676,18 +717,24 @@ impl App {
                         });
                     });
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(caption("hold"));
+                        ui.label(caption("Hold for"));
                         changed |= ui
-                            .add(egui::DragValue::new(&mut a.hold_ms).range(config::HOLD_MS.0..=config::HOLD_MS.1).suffix(" ms"))
+                            .add(
+                                egui::DragValue::new(&mut a.hold_ms)
+                                    .range(config::HOLD_MS.0..=config::HOLD_MS.1)
+                                    .speed(10.0)
+                                    .custom_formatter(|ms, _| show_secs(ms / 1000.0))
+                                    .custom_parser(|s| read_secs(s).map(|secs| secs * 1000.0)),
+                            )
                             .changed();
-                        ui.label(caption("every"));
+                        ui.label(caption("then wait"));
                         let min_changed = ui
-                            .add(egui::DragValue::new(&mut a.min_secs).range(config::SECS.0..=config::SECS.1).speed(0.5).suffix(" s"))
+                            .add(egui::DragValue::new(&mut a.min_secs).range(config::SECS.0..=config::SECS.1).speed(0.5).custom_formatter(|s, _| show_secs(s)).custom_parser(read_secs))
                             .changed();
                         if a.random {
                             ui.label(caption("to"));
                             let max_changed = ui
-                                .add(egui::DragValue::new(&mut a.max_secs).range(config::SECS.0..=config::SECS.1).speed(0.5).suffix(" s"))
+                                .add(egui::DragValue::new(&mut a.max_secs).range(config::SECS.0..=config::SECS.1).speed(0.5).custom_formatter(|s, _| show_secs(s)).custom_parser(read_secs))
                                 .changed();
                             changed |= max_changed;
                             if max_changed && a.max_secs < a.min_secs {
@@ -698,7 +745,15 @@ impl App {
                             a.max_secs = a.min_secs;
                         }
                         changed |= min_changed;
-                        changed |= ui.checkbox(&mut a.random, "randomize").changed();
+                        changed |= ui.checkbox(&mut a.random, "random time").on_hover_text("Wait a different time before each press, between two limits").changed();
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let (text, color) = match st.next.get(i).copied().flatten() {
+                                _ if !st.automation_on || !a.enabled => ("off".into(), MUTED),
+                                Some(at) => (format!("next in {}", countdown(at)), CYAN),
+                                None => ("pressing now".into(), GOOD),
+                            };
+                            ui.label(RichText::new(text).color(color));
+                        });
                     });
                 });
             }
@@ -717,53 +772,56 @@ impl App {
     }
 
     fn settings_tab(&mut self, ui: &mut Ui, ctx: &egui::Context, look: &Look) {
-        card(ui, look, |ui| {
-            ui.label(RichText::new("Global hotkeys").strong());
-            ui.label(caption("Work in any window except administrator ones, also while this one is minimized."));
-            ui.add_space(4.0);
-            egui::Grid::new("hotkeys").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
-                for (slot, label) in [(0, "Keyboard mapping on/off"), (1, "Automation on/off"), (2, "Panic: release everything")] {
-                    let key = self.cfg.hotkeys()[slot].clone();
-                    self.key_button(ui, Rebind::Hotkey(slot), &key);
-                    ui.label(label);
-                    ui.end_row();
+        ui.columns(2, |cols| {
+            let ui = &mut cols[0];
+            card(ui, look, |ui| {
+                ui.label(RichText::new("Controller type").strong());
+                ui.label(caption("Changing this unplugs the controller and plugs in the other type."));
+                let xbox = ui.radio_value(&mut self.cfg.ps4_pad, false, "Xbox 360: works in most games").changed();
+                if ui.radio_value(&mut self.cfg.ps4_pad, true, "PS4: for games that ignore Xbox controllers while you alt-tab, such as FiveM").changed() || xbox {
+                    self.commit();
                 }
             });
-        });
-        ui.add_space(4.0);
-        card(ui, look, |ui| {
-            ui.label(RichText::new("Window").strong());
-            let mut changed = false;
-            if ui.checkbox(&mut self.cfg.always_on_top, "Keep this window on top").changed() {
-                let level = if self.cfg.always_on_top { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal };
-                ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
-                changed = true;
-            }
-            changed |= ui.checkbox(&mut self.cfg.keyboard_on_at_start, "Keyboard mapping on at startup").changed();
-            if changed {
-                self.commit();
-            }
-        });
-        ui.add_space(4.0);
-        card(ui, look, |ui| {
-            ui.label(RichText::new("Controller type").strong());
-            ui.label(caption("Some games, such as FiveM, ignore Xbox controllers while you are in another window. Try PS4 there. Changing this plugs the controller in again."));
-            let xbox = ui.radio_value(&mut self.cfg.ps4_pad, false, "Xbox 360 (works in most games)").changed();
-            if ui.radio_value(&mut self.cfg.ps4_pad, true, "PS4").changed() || xbox {
-                self.commit();
-            }
-        });
-        ui.add_space(4.0);
-        card(ui, look, |ui| {
-            ui.label(RichText::new("About").strong());
-            ui.label(caption(&format!("Settings file: {}", self.path.display())));
-            ui.label(caption("Windows does not deliver keys to this app while an administrator (elevated) window has focus. Hotkeys, including Panic, then stop working until you leave that window; the on-screen Panic button always works. Run this app as administrator to match an elevated game."));
-            ui.label(caption("The keyboard listener sees every key and keeps only its up/down state in memory; it acts on your bindings and hotkeys. Nothing you type is logged or saved."));
-            ui.label(caption(
-                "The controller is a normal, visible virtual pad (ViGEmBus). This app does not \
-                 hide itself or touch other programs. Do not use it where a game or service forbids \
-                 controller automation.",
-            ));
+            ui.add_space(4.0);
+            card(ui, look, |ui| {
+                ui.label(RichText::new("Global hotkeys").strong());
+                ui.label(caption("Work in any window except administrator ones, also while this one is minimized."));
+                ui.add_space(4.0);
+                egui::Grid::new("hotkeys").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
+                    for (slot, label) in [(0, "Keyboard mapping on/off"), (1, "Automation on/off"), (2, "Panic: release everything")] {
+                        let key = self.cfg.hotkeys()[slot].clone();
+                        self.key_button(ui, Rebind::Hotkey(slot), &key);
+                        ui.label(label);
+                        ui.end_row();
+                    }
+                });
+            });
+            let ui = &mut cols[1];
+            card(ui, look, |ui| {
+                ui.label(RichText::new("Window").strong());
+                let mut changed = false;
+                if ui.checkbox(&mut self.cfg.always_on_top, "Keep this window on top").changed() {
+                    let level = if self.cfg.always_on_top { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal };
+                    ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
+                    changed = true;
+                }
+                changed |= ui.checkbox(&mut self.cfg.keyboard_on_at_start, "Keyboard mapping on at startup").changed();
+                if changed {
+                    self.commit();
+                }
+            });
+            ui.add_space(4.0);
+            card(ui, look, |ui| {
+                ui.label(RichText::new("About").strong());
+                ui.label(caption(&format!("Settings file: {}", self.path.display())));
+                ui.label(caption("Windows does not deliver keys to this app while an administrator (elevated) window has focus. Hotkeys, including Panic, then stop working until you leave that window; the on-screen Panic button always works. Run this app as administrator to match an elevated game."));
+                ui.label(caption("The keyboard listener sees every key and keeps only its up/down state in memory; it acts on your bindings and hotkeys. Nothing you type is logged or saved."));
+                ui.label(caption(
+                    "The controller is a normal, visible virtual pad (ViGEmBus). This app does not \
+                     hide itself or touch other programs. Do not use it where a game or service forbids \
+                     controller automation.",
+                ));
+            });
         });
     }
 
@@ -826,6 +884,9 @@ impl eframe::App for App {
         let st = self.engine.snapshot();
         self.save_if_idle(&ctx);
         self.capture_key(&ctx, st.captured);
+        if st.automation_on {
+            ctx.request_repaint_after(Duration::from_millis(250)); // the countdowns
+        }
         self.draw(ui, &st);
     }
 }
@@ -840,10 +901,16 @@ impl App {
         let bar = Rect::from_min_max(pos2(screen.left() + 10.0, screen.bottom() - 42.0), screen.max - vec2(10.0, 3.0));
         ui.painter().add(look.panel(bar, 14.0, GLASS));
         egui::Panel::bottom("footer").exact_size(46.0).frame(Frame::new()).show(ui, |ui| self.footer(ui, look));
-        if st.driver_missing || st.hook_failed {
+        if st.driver_missing || st.hook_failed || st.connect_error.is_some() {
             egui::Panel::top("problems").frame(Frame::new().inner_margin(Margin { left: 24, right: 24, top: 8, bottom: 16 })).show(ui, |ui| {
                 if st.driver_missing {
                     self.driver_banner(ui, look);
+                }
+                if let Some(e) = &st.connect_error {
+                    error_card(ui, look, |ui| {
+                        ui.label(RichText::new("The controller could not be plugged in").strong().color(BAD));
+                        ui.label(format!("The ViGEmBus driver answered: {e}. Press Connect to try again. If that keeps failing, restart Windows."));
+                    });
                 }
                 if st.hook_failed {
                     error_card(ui, look, |ui| {
@@ -873,7 +940,7 @@ impl App {
                     Tab::Keyboard => self.keyboard_tab(ui, st, look),
                     Tab::Automation => self.automation_tab(ui, st, look),
                     _ => {
-                        let log_h = 150.0;
+                        let log_h = 124.0;
                         egui::ScrollArea::vertical().id_salt("settings").max_height(ui.available_height() - log_h).auto_shrink([false, true]).show(ui, |ui| self.settings_tab(ui, &ctx, look));
                         self.log_panel(ui, st, look);
                     }
@@ -986,6 +1053,17 @@ mod tests {
         assert!(rx.try_iter().any(|m| matches!(m, Msg::SetAutomation(true))));
         r.click("PANIC  F10");
         assert!(rx.try_iter().any(|m| matches!(m, Msg::Panic)));
+    }
+
+    #[test]
+    fn times_are_readable_and_can_be_typed_back() {
+        for (secs, text) in [(3.77, "3.77 s"), (59.0, "59 s"), (240.0, "4 min"), (90.5, "1 min 30.5 s"), (3600.0, "60 min")] {
+            assert_eq!(show_secs(secs), text);
+            assert!((read_secs(text).unwrap() - secs).abs() < 0.001, "{text}");
+        }
+        for (text, secs) in [("240", Some(240.0)), ("4:30", Some(270.0)), ("4m", Some(240.0)), ("2,5", Some(2.5)), ("500 ms", Some(0.5)), ("", None), ("abc", None), ("-3", None)] {
+            assert_eq!(read_secs(text), secs, "{text}");
+        }
     }
 
     #[test]

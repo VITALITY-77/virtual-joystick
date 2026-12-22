@@ -16,18 +16,41 @@ mod padview;
 mod ui;
 
 use eframe::egui;
-use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
+use windows_sys::Win32::Foundation::RECT;
+use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, SystemParametersInfoW, MB_ICONERROR, SPI_GETWORKAREA};
+
+/// Position and inner size of the window: centred in the part of the screen that the
+/// taskbar leaves free, and small enough to fit there.
+fn place(work: egui::Rect) -> (egui::Pos2, egui::Vec2) {
+    let borders = egui::vec2(16.0, 40.0);
+    let size = egui::vec2(1180.0, 680.0).min(work.size() - borders).max(MIN_SIZE);
+    let free = (work.size() - borders - size).max(egui::Vec2::ZERO);
+    (work.min + free / 2.0, size)
+}
+
+const MIN_SIZE: egui::Vec2 = egui::vec2(960.0, 560.0);
+
+fn work_area() -> egui::Rect {
+    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    // SAFETY: SPI_GETWORKAREA writes one RECT. Before the window library makes the process
+    // DPI aware, Windows gives it in unscaled units, which is what the window size uses.
+    let ok = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut r).cast(), 0) } != 0;
+    let (left, top, right, bottom) = if ok { (r.left, r.top, r.right, r.bottom) } else { (0, 0, 1366, 728) };
+    egui::Rect::from_min_max(egui::pos2(left as f32, top as f32), egui::pos2(right as f32, bottom as f32))
+}
 
 fn main() -> eframe::Result {
     let path = config::default_path();
     let loaded = config::load(&path);
 
+    let (position, size) = place(work_area());
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Virtual Joystick")
             .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).expect("icon.png is valid"))
-            .with_inner_size([1180.0, 680.0])
-            .with_min_inner_size([960.0, 560.0]),
+            .with_position(position)
+            .with_inner_size(size)
+            .with_min_inner_size(MIN_SIZE),
         ..Default::default()
     };
     let result = eframe::run_native(
@@ -43,4 +66,18 @@ fn main() -> eframe::Result {
         unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_ICONERROR) };
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_fits_above_the_taskbar() {
+        for (w, h) in [(1366.0, 720.0), (1280.0, 680.0), (1920.0, 1032.0)] {
+            let work = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h));
+            let (at, size) = place(work);
+            assert!(work.contains(at) && work.contains(at + size + egui::vec2(16.0, 40.0)), "{w}x{h}: {at:?} {size:?}");
+        }
+    }
 }

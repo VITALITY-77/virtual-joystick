@@ -58,9 +58,13 @@ pub enum Msg {
 pub struct Status {
     pub connected: bool,
     pub driver_missing: bool,
+    /// Why the last try to plug the controller in failed.
+    pub connect_error: Option<String>,
     pub user_index: Option<u32>,
     pub keyboard_on: bool,
     pub automation_on: bool,
+    /// When each timed action presses next; None while it is off or being held.
+    pub next: Vec<Option<Instant>>,
     pub hook_failed: bool,
     pub output: Output,
     pub captured: Option<u32>,
@@ -268,6 +272,7 @@ impl Core {
         }
         let now = Instant::now();
         let on = self.automation_on;
+        self.touched.set(true); // the countdowns may change
         self.auto = self
             .cfg
             .actions
@@ -486,6 +491,7 @@ impl Core {
                 self.edit(|s| {
                     s.connected = true;
                     s.driver_missing = false;
+                    s.connect_error = None;
                     s.user_index = index;
                 });
                 let who = index.map_or(String::new(), |i| format!(" (player {})", i + 1));
@@ -495,6 +501,7 @@ impl Core {
                 self.edit(|s| {
                     s.connected = false;
                     s.driver_missing = true;
+                    s.connect_error = None;
                 });
                 self.log("ERROR", "ViGEmBus driver not found. Install it, then press Connect");
             }
@@ -502,6 +509,7 @@ impl Core {
                 self.edit(|s| {
                     s.connected = false;
                     s.driver_missing = false;
+                    s.connect_error = Some(e.clone());
                 });
                 self.log("ERROR", format!("Could not create the controller: {e}"));
             }
@@ -559,6 +567,7 @@ impl Core {
                 s.output = state.0;
                 s.keyboard_on = state.1;
                 s.automation_on = state.2;
+                s.next = self.auto.iter().map(|rt| rt.next).collect();
             });
             self.touched.set(false);
             self.ctx.request_repaint();

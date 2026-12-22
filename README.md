@@ -2,21 +2,24 @@
 
 <img src="assets/icon.png" width="160" alt="Virtual Joystick logo: a blue game controller">
 
-A virtual Xbox 360 or PS4 controller for Windows with a small GUI. It creates a real
-(visible) controller through the ViGEmBus driver, so games and apps see an
-ordinary gamepad, and it keeps working while you alt-tab because the
-controller is a system device and its inputs come from a system-wide keyboard
-listener and global hotkeys, not from the window you are looking at.
+A free virtual game controller for Windows. Your PC sees a real Xbox 360 or PS4
+controller, and you drive it with your mouse, your keyboard, or a timer. It keeps
+working while you are in another window.
 
-Rust, egui/eframe, `vigem-client`. One portable exe.
+![The Controller page](assets/screenshot.png)
 
-## One-time requirement: ViGEmBus
+## Install
 
-Windows cannot create a virtual gamepad without a kernel driver. Install
-**ViGEmBus** once (needs administrator rights) from
-<https://github.com/nefarius/ViGEmBus/releases>. Its author has retired the
-project, but the last release still installs and works. Without it the app
-runs and shows a red "Driver not installed" banner with a link.
+1. Install the free **ViGEmBus** driver once, from
+   <https://github.com/nefarius/ViGEmBus/releases> (it asks for administrator
+   rights). Windows cannot create a virtual controller without a driver. The
+   project is retired, but its last release still works.
+2. Download `virtual-joystick.exe` from this project's **Releases** page and put
+   it in a folder of its own. It keeps its settings next to itself.
+3. Open it. A green **Connected** means your controller is plugged in.
+
+Windows may warn about an unknown publisher, because the exe is not signed. You can
+also build it yourself, see [Build](#build).
 
 ## Using it
 
@@ -26,8 +29,9 @@ runs and shows a red "Driver not installed" banner with a link.
 - **Keyboard** page: all bindings in a list. Most keys work; Esc cancels and
   cannot be bound. Mapping works in every window except administrator ones (see
   below). Diagonals are normalised, opposite stick directions cancel.
-- **Automation** page: timed actions. Pick a control, how long to hold it, and
-  an interval (fixed, or random between min and max).
+- **Automation** page: timed actions. Pick a control, how long to hold it, and how
+  long to wait before the next time (fixed or random). Times can be typed as
+  `4 min`, `4:30`, `3.77 s` or `500 ms`, and a countdown shows the next press.
 - **Settings** page: global hotkeys, controller type (Xbox 360 or PS4), keep the
   window on top, activity log.
 
@@ -53,9 +57,9 @@ be read is kept as `virtual-joystick.toml.bad`.
 
 - Many games ignore or pause controller input while their window is not in the
   foreground. The virtual pad itself always works; whether a given game reads it
-  in the background is up to that game. FiveM reads Xbox controllers through
-  Windows.Gaming.Input, which is silent for a window without focus. PS4
-  controllers do not go through it, so try that type there (Settings page).
+  in the background is up to that game. If a game stops listening when you
+  alt-tab, choose the PS4 type on the Settings page: FiveM ignores an Xbox
+  controller without focus but was tested to accept a PS4 one.
 - The controller is a normal, visible virtual device and the app does nothing
   to hide itself or touch other programs. Do not use it where a game or service
   forbids controller automation or virtual input devices.
@@ -73,7 +77,7 @@ Output: `target\release\virtual-joystick.exe`. Tests: `cargo test`.
 `powershell -ExecutionPolicy Bypass -File install.ps1` then installs it for your
 user with Desktop and Start menu shortcuts.
 
-## Layout
+## Code layout
 
 - `main.rs` window setup.
 - `ui.rs`, `padview.rs` the interface, theme and on-screen pad.
@@ -86,3 +90,7 @@ user with Desktop and Start menu shortcuts.
 - `config.rs`, `keys.rs` settings (TOML) and key names.
 
 Not affiliated with Sony, Microsoft, Rockstar Games or Cfx.re.
+
+## License
+
+[MIT](LICENSE).

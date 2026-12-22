@@ -1,4 +1,4 @@
-"""Renders pad.png and knob.png: a front view of the black-to-blue DualSense.
+"""Renders pad.png and knob.png: a front view of a black-to-blue game controller.
 
 Usage, from this folder: python render_pad.py [preview.png]     (numpy + Pillow)
 DRAFT=1 renders at half size, for quick looks only.
@@ -238,14 +238,6 @@ put(lit(black, blur(dome(d, 5), .5), .9, .06), cover(d))
 
 MID = window(CX - 40, 274, CX + 40, 410)
 put(rgb(0, 66, 112), ink(lambda d, P, k: [d.ellipse(P((CX - 18 + i * 9 - 2.3, 280.7 + j * 8.6), (CX - 18 + i * 9 + 2.3, 285.3 + j * 8.6)), fill=255) for i in range(5) for j in range(2)], MID), MID)
-q = lambda pts: [(CX + 13.5 * x, 325 + 13.5 * y) for x, y in pts]
-arc = lambda cx, cy, rx, ry, a, b: [(cx + rx * np.cos(t), cy + ry * np.sin(t)) for t in np.radians(np.linspace(a, b, 16))]
-logo = [q([(-.25, -.92), (.12, -.82)] + arc(.18, -.36, .42, .44, -80, 85) + [(.20, .10), (.20, -.42), (.12, -.55), (.04, -.45), (.04, .92), (-.25, .82)]),
-        q([(-.32, .22), (-.32, .42), (-.72, .57), (-.62, .66), (-.32, .57), (-.32, .76)] + arc(-.55, .56, .52, .24, 70, 250)),
-        q([(.12, .26)] + arc(.52, .42, .48, .24, -110, 60) + [(.12, .84), (.12, .64), (.72, .43), (.60, .35), (.12, .50)])]
-mark = ink(lambda d, P, k: [d.polygon(P(*p), fill=255) for p in logo], MID)
-put(blue[MID] * 1.25 + 25, np.roll(mark, S, 0) * .55, MID)
-put(blue[MID] * .55, mark, MID)
 d = 4.6 - np.hypot(np.maximum(np.abs(xx[MID] - CX) - 9.5, 0), yy[MID] - 366.5)
 put(rgb(0, 60, 100), cover(d + 1.3) * .8, MID)
 put(lit(rgb(82, 88, 96), blur(dome(d, 4), .4), .7, .12), cover(d), MID)

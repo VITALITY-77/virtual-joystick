@@ -18,11 +18,6 @@ def blur(im, r):
 
 def controller():
     pad = Image.open("pad.png").convert("RGBA")
-    # Plain shell instead of the maker's mark: the colour beside it, row by row.
-    a = np.asarray(pad).copy()
-    x0, x1, y0, y1 = (482 - X0) * S, (542 - X0) * S, (306 - Y0) * S, (346 - Y0) * S
-    a[y0:y1, x0:x1] = a[y0:y1, x0 - 2:x0 - 1]
-    pad = Image.fromarray(a)
     knob = Image.open("knob.png").resize((76 * S, 76 * S), Image.LANCZOS)
     for x in (409, 615):
         at = ((x - 38 - X0) * S, (327 - 38 - Y0) * S)
