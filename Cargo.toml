@@ -1,0 +1,25 @@
+[package]
+name = "virtual-joystick"
+version = "1.0.0"
+edition = "2021"
+description = "Virtual Xbox 360 controller with an on-screen pad, global keyboard bindings and timed actions."
+publish = false
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[build-dependencies]
+winresource = "0.1"
+
+[dependencies]
+eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+rand = "0.8"
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.3"
+vigem-client = { version = "0.1.4", features = ["unstable_ds4"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_System_SystemInformation"] }

@@ -1,0 +1,4 @@
+/target
+virtual-joystick.toml
+# Photos the controller was drawn from: other people's pictures, not needed to build.
+/assets/reference
