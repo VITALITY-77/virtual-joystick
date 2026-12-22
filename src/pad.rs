@@ -3,6 +3,8 @@
 //! The controller shows up in Windows as an ordinary, visible controller. It is
 //! unplugged when this value is dropped.
 
+use std::time::{Duration, Instant};
+
 use vigem_client::{Client, DS4Report, DualShock4Wired, TargetId, XButtons, XGamepad, Xbox360Wired};
 
 // XInput button bits.
@@ -77,7 +79,7 @@ impl Pad {
     }
 
     pub fn send(&mut self, o: &Output) -> Result<(), String> {
-        match &mut self.target {
+        retry_while_busy(|| match &mut self.target {
             Target::Xbox(target) => target.update(&XGamepad {
                 buttons: XButtons(o.buttons),
                 left_trigger: o.lt,
@@ -88,13 +90,26 @@ impl Pad {
                 thumb_ry: o.ry,
             }),
             Target::Ps4(target) => target.update(&ps4_report(o)),
-        }
+        })
         .map_err(|e| e.to_string())
     }
 
     /// Sends a neutral report (sticks centred, nothing pressed).
     pub fn neutral(&mut self) {
         let _ = self.send(&Output::default());
+    }
+}
+
+/// The driver refuses a report with ERROR_NO_MORE_ITEMS while Windows is not asking for
+/// one, as in the first 10 to 40 ms after plugging in. That passes, so try again.
+fn retry_while_busy(mut send: impl FnMut() -> Result<(), vigem_client::Error>) -> Result<(), vigem_client::Error> {
+    const NO_MORE_ITEMS: vigem_client::Error = vigem_client::Error::WinError(259);
+    let deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+        match send() {
+            Err(e) if e == NO_MORE_ITEMS && Instant::now() < deadline => std::thread::sleep(Duration::from_millis(2)),
+            result => return result,
+        }
     }
 }
 
@@ -134,6 +149,21 @@ fn ps4_report(o: &Output) -> DS4Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_busy_driver_is_tried_again_but_other_errors_are_not() {
+        use vigem_client::Error;
+        let run = |errors: Vec<Error>| {
+            let (mut left, mut calls) = (errors.into_iter(), 0);
+            let result = retry_while_busy(|| {
+                calls += 1;
+                left.next().map_or(Ok(()), Err)
+            });
+            (result, calls)
+        };
+        assert_eq!(run(vec![Error::WinError(259); 3]), (Ok(()), 4));
+        assert_eq!(run(vec![Error::WinError(5)]), (Err(Error::WinError(5)), 1));
+    }
 
     #[test]
     fn ps4_report_matches_the_xbox_one() {
