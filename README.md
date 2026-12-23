@@ -73,7 +73,7 @@ You can also click a label on the **Controller** page, such as *LEFT TRIGGER*, a
 1. Open **Automation** and click **+ Add timed action**.
 2. **Pick what to press**, for example *Right stick right* to turn the camera.
 3. **Hold for**: how long to press it, up to 60 seconds.
-4. **then wait**: how long until the next press, up to 24 hours. Tick **random time** to wait
+4. **then wait**: how long until the next press, up to 24 hours. Turn on **random time** to wait
    a different time each round, between two limits.
 5. Turn on **Automation**, or press `F9` in the game. The countdown shows when the next press comes.
 

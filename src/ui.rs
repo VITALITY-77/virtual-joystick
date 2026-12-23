@@ -6,7 +6,7 @@ use crate::engine::{Engine, Msg, Screen, Status};
 use crate::glass::Glass;
 use crate::{keys, padview};
 use eframe::egui::{
-    self, pos2, vec2, Align, Color32, CornerRadius, Frame, Layout, Margin, Rect, RichText, Sense, Stroke, Ui,
+    self, pos2, vec2, Align, Color32, CornerRadius, FontFamily, FontId, Frame, Layout, Margin, Rect, RichText, Sense, Stroke, Ui, Vec2,
 };
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -17,28 +17,38 @@ pub mod theme {
     use eframe::egui::Color32;
     pub const BG: Color32 = Color32::from_rgb(6, 16, 32);
     /// Popups and tooltips: nearly opaque, they sit on top of other content.
-    pub const SURFACE: Color32 = Color32::from_rgba_unmultiplied_const(11, 34, 58, 245);
-    /// Buttons and fields, then the same hovered: the glass shows through.
-    pub const SURFACE_2: Color32 = Color32::from_rgba_unmultiplied_const(120, 190, 235, 44);
-    pub const SURFACE_3: Color32 = Color32::from_rgba_unmultiplied_const(130, 205, 245, 92);
-    pub const BORDER: Color32 = Color32::from_rgba_unmultiplied_const(190, 230, 255, 60);
-    pub const BORDER_STRONG: Color32 = Color32::from_rgba_unmultiplied_const(190, 230, 255, 150);
-    /// Glass tints: panels with text, errors and Panic, a mode that is on or off, the active tab.
-    pub const GLASS: Color32 = Color32::from_rgba_unmultiplied_const(8, 26, 48, 150);
-    pub const GLASS_BAD: Color32 = Color32::from_rgba_unmultiplied_const(74, 18, 32, 165);
-    pub const GLASS_ON: Color32 = Color32::from_rgba_unmultiplied_const(14, 126, 172, 190);
-    pub const GLASS_OFF: Color32 = Color32::from_rgba_unmultiplied_const(8, 26, 48, 140);
-    pub const GLASS_TAB: Color32 = Color32::from_rgba_unmultiplied_const(16, 68, 104, 170);
-    pub const TEXT: Color32 = Color32::from_rgb(206, 236, 250);
-    pub const MUTED: Color32 = Color32::from_rgb(150, 190, 212);
-    pub const ACCENT: Color32 = Color32::from_rgb(32, 190, 232);
-    /// Labels and highlights.
-    pub const CYAN: Color32 = Color32::from_rgb(38, 200, 240);
+    pub const SURFACE: Color32 = Color32::from_rgba_unmultiplied_const(20, 32, 80, 245);
+    /// Buttons and fields, then the same hovered: clear capsules without a border.
+    pub const SURFACE_2: Color32 = Color32::from_rgba_unmultiplied_const(190, 215, 255, 34);
+    pub const SURFACE_3: Color32 = Color32::from_rgba_unmultiplied_const(200, 225, 255, 56);
+    /// Glass tints: panels with text, the footer's selected tab, a mode that is on, errors,
+    /// Panic and a refused key.
+    pub const GLASS: Color32 = Color32::from_rgba_unmultiplied_const(8, 18, 44, 104);
+    pub const GLASS_TAB: Color32 = Color32::from_rgba_unmultiplied_const(50, 96, 176, 130);
+    pub const GLASS_ON: Color32 = Color32::from_rgba_unmultiplied_const(0, 106, 180, 200);
+    pub const GLASS_BAD: Color32 = Color32::from_rgba_unmultiplied_const(74, 14, 32, 190);
+    pub const GLASS_PANIC: Color32 = Color32::from_rgba_unmultiplied_const(200, 26, 52, 190);
+    pub const GLASS_WARN: Color32 = Color32::from_rgba_unmultiplied_const(50, 34, 10, 236);
+    pub const TEXT: Color32 = Color32::from_rgb(236, 244, 255);
+    pub const MUTED: Color32 = Color32::from_rgb(184, 210, 236);
+    pub const ACCENT: Color32 = Color32::from_rgb(32, 160, 240);
+    /// Highlights.
+    pub const CYAN: Color32 = Color32::from_rgb(90, 214, 250);
     pub const GOOD: Color32 = Color32::from_rgb(74, 222, 128);
-    pub const WARN: Color32 = Color32::from_rgb(251, 191, 36);
-    pub const BAD: Color32 = Color32::from_rgb(248, 113, 113);
+    pub const WARN: Color32 = Color32::from_rgb(255, 206, 70);
+    pub const BAD: Color32 = Color32::from_rgb(255, 132, 132);
+    /// The PlayStation shapes.
+    pub const TRIANGLE: Color32 = Color32::from_rgb(64, 226, 200);
+    pub const SQUARE: Color32 = Color32::from_rgb(236, 150, 226);
+    pub const CIRCLE: Color32 = Color32::from_rgb(255, 130, 146);
+    pub const CROSS: Color32 = Color32::from_rgb(140, 184, 255);
 }
 use theme::*;
+
+/// Corner radius of the glass cards. Shapes inside use the rest of it, so the curves run parallel.
+const RADIUS: f32 = 22.0;
+/// Corner radius of buttons and fields: half their height, so they are capsules.
+const CAPSULE: u8 = 14;
 
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
@@ -73,25 +83,53 @@ pub struct App {
     notice: Option<String>,
 }
 
+/// The heavier font, for titles.
+fn heavy() -> FontFamily {
+    FontFamily::Name("heavy".into())
+}
+
+/// The fonts of Windows; the built-in ones stay as a fallback.
+fn load_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    let built_in = fonts.families[&FontFamily::Proportional].clone();
+    let folder = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("Fonts");
+    for (family, file) in [(FontFamily::Proportional, "segoeui.ttf"), (heavy(), "seguisb.ttf")] {
+        let mut names = built_in.clone();
+        if let Ok(bytes) = std::fs::read(folder.join(file)) {
+            let mut font = egui::FontData::from_owned(bytes);
+            font.tweak.y_offset_factor = -0.06; // it sits low in its line
+            fonts.font_data.insert(file.into(), font.into());
+            names.insert(0, file.into());
+        }
+        fonts.families.insert(family, names);
+    }
+    ctx.set_fonts(fonts);
+}
+
 fn apply_theme(ctx: &egui::Context) {
+    load_fonts(ctx);
     ctx.set_theme(egui::Theme::Dark);
     ctx.all_styles_mut(|style| {
         style.spacing.item_spacing = vec2(10.0, 9.0);
-        style.spacing.button_padding = vec2(12.0, 6.0);
+        style.spacing.button_padding = vec2(12.0, 5.0);
         style.spacing.interact_size.y = 28.0;
+        style.spacing.icon_width = 18.0;
+        style.spacing.icon_width_inner = 10.0;
         // The fade is painted in one flat colour, which shows as a dark band on the backdrop.
         style.spacing.scroll.fade.strength = 0.0;
         let v = &mut style.visuals;
         v.panel_fill = BG;
         v.window_fill = SURFACE;
-        v.window_stroke = Stroke::new(1.0, BORDER_STRONG);
+        v.window_stroke = Stroke::new(1.0, SURFACE_3);
+        v.window_corner_radius = CornerRadius::same(CAPSULE + 6);
+        v.menu_corner_radius = CornerRadius::same(CAPSULE + 6);
         v.extreme_bg_color = BG;
         v.faint_bg_color = SURFACE;
         v.override_text_color = Some(TEXT);
         v.selection.bg_fill = ACCENT.gamma_multiply(0.35);
         v.selection.stroke = Stroke::new(1.0, ACCENT);
         v.hyperlink_color = ACCENT;
-        let radius = CornerRadius::same(8);
+        let radius = CornerRadius::same(CAPSULE);
         for w in [
             &mut v.widgets.noninteractive,
             &mut v.widgets.inactive,
@@ -101,15 +139,16 @@ fn apply_theme(ctx: &egui::Context) {
         ] {
             w.corner_radius = radius;
         }
-        // The edge line of the footer and "problems" panels: hidden, but it still takes its 1 px.
+        // Borders are hidden, but still take their 1 px. Only a pressed or focused control shows one.
         v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, Color32::TRANSPARENT);
         for (w, fill, border) in [
-            (&mut v.widgets.inactive, SURFACE_2, BORDER),
-            (&mut v.widgets.hovered, SURFACE_3, BORDER_STRONG),
-            (&mut v.widgets.active, SURFACE_3, ACCENT),
-            (&mut v.widgets.open, SURFACE_3, BORDER_STRONG),
+            (&mut v.widgets.inactive, SURFACE_2, Color32::TRANSPARENT),
+            (&mut v.widgets.hovered, SURFACE_3, Color32::TRANSPARENT),
+            (&mut v.widgets.active, SURFACE_3, CYAN),
+            (&mut v.widgets.open, SURFACE_3, Color32::TRANSPARENT),
         ] {
-            w.bg_fill = fill;
+            w.bg_fill = SURFACE_3.blend(fill); // radio buttons: small, so brighter
+            w.fg_stroke.color = Color32::WHITE;
             w.weak_bg_fill = fill;
             w.bg_stroke = Stroke::new(1.0, border);
         }
@@ -132,7 +171,7 @@ impl Look {
         let behind = ui.painter().add(egui::Shape::Noop);
         let rect = Frame::new().inner_margin(Margin::same(margin)).show(ui, add).response.rect;
         if ui.is_rect_visible(rect) {
-            ui.painter().set(behind, self.panel(rect, 12.0, tint));
+            ui.painter().set(behind, self.panel(rect, RADIUS, tint));
         }
     }
 }
@@ -160,10 +199,9 @@ fn pill_button(ui: &mut Ui, look: &Look, place: Option<Rect>, text: RichText, ti
     // A button can come out taller than `place`; the glass keeps the asked height, and grows sideways for a long key name.
     let rect = Rect::from_center_size(resp.rect.center(), vec2(resp.rect.width(), place.map_or(resp.rect.height(), |r| r.height())));
     let radius = rect.height() / 2.0;
-    let hot = resp.hovered() || resp.has_focus();
-    ui.painter().set(behind, look.panel(rect, radius, if hot { tint.blend(SURFACE_2) } else { tint }));
-    if hot {
-        ui.painter().rect_stroke(rect, radius, Stroke::new(1.5, BORDER_STRONG), egui::StrokeKind::Inside);
+    ui.painter().set(behind, look.panel(rect, radius, if resp.hovered() { tint.blend(SURFACE_2) } else { tint }));
+    if resp.has_focus() {
+        ui.painter().rect_stroke(rect, radius, Stroke::new(1.5, CYAN), egui::StrokeKind::Inside);
     }
     resp
 }
@@ -176,6 +214,10 @@ fn control_combo(ui: &mut Ui, salt: (&str, usize), control: &mut Control) -> boo
         }
     });
     changed
+}
+
+fn title(text: &str) -> RichText {
+    RichText::new(text).size(15.0).family(heavy()).color(Color32::WHITE)
 }
 
 fn caption(text: &str) -> RichText {
@@ -213,16 +255,27 @@ fn countdown(at: Instant) -> String {
     format!("{}:{:02}", left / 60, left % 60)
 }
 
-/// iOS-style switch. Returns true when clicked.
-fn switch(ui: &mut Ui, on: bool) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(vec2(42.0, 24.0), Sense::click());
+/// iOS-style switch with a capsule knob.
+fn switch(ui: &mut Ui, on: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(50.0, 24.0), Sense::click());
     let t = ui.ctx().animate_bool_responsive(resp.id, on);
-    let bg = SURFACE_2.lerp_to_gamma(ACCENT, t);
-    ui.painter().rect_filled(rect, 12.0, bg);
-    ui.painter().rect_stroke(rect, 12.0, Stroke::new(1.0, BORDER_STRONG), egui::StrokeKind::Inside);
-    let x = egui::lerp((rect.left() + 12.0)..=(rect.right() - 12.0), t);
-    ui.painter().circle_filled(egui::pos2(x, rect.center().y), 9.0, Color32::WHITE);
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    ui.painter().rect_filled(rect, 12.0, SURFACE_3.lerp_to_gamma(ACCENT, t));
+    if resp.has_focus() {
+        ui.painter().rect_stroke(rect, 12.0, Stroke::new(1.5, CYAN), egui::StrokeKind::Outside);
+    }
+    let x = egui::lerp((rect.left() + 16.0)..=(rect.right() - 16.0), t);
+    ui.painter().rect_filled(Rect::from_center_size(pos2(x, rect.center().y), vec2(28.0, 20.0)), 10.0, Color32::WHITE);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A switch for a setting, with a label that can be clicked too.
+fn toggle(ui: &mut Ui, on: &mut bool, text: &str) -> egui::Response {
+    let mut resp = ui.horizontal(|ui| switch(ui, *on) | ui.add(egui::Label::new(RichText::new(text).color(TEXT)).sense(Sense::CLICK))).inner;
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    resp
 }
 
 /// Painted remove icon (no font glyph needed), red on hover.
@@ -230,7 +283,7 @@ fn remove_icon(ui: &mut Ui) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
     let hot = resp.hovered();
     if hot {
-        ui.painter().rect_filled(rect, 8.0, BAD.gamma_multiply(0.16));
+        ui.painter().rect_filled(rect, CAPSULE, BAD.gamma_multiply(0.2));
     }
     let c = rect.center();
     let stroke = Stroke::new(1.6, if hot { BAD } else { MUTED });
@@ -246,7 +299,7 @@ fn pill(ui: &mut Ui, look: &Look, color: Color32, text: &str) {
             ui.spacing_mut().item_spacing.x = 7.0;
             let (r, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
             ui.painter().circle_filled(r.center(), 3.5, color);
-            ui.label(RichText::new(text).color(color).size(12.0).strong());
+            ui.label(RichText::new(text).color(color).size(13.0));
         });
     }).response;
     // As high as the buttons next to it. Navy under the status colour keeps the text readable.
@@ -409,19 +462,19 @@ impl App {
             if st.connected {
                 let who = st.user_index.map_or(String::new(), |i| format!(" - player {}", i + 1));
                 pill(ui, look, GOOD, &format!("Connected{who}"));
-                if pill_button(ui, look, None, RichText::new("Disconnect").color(CYAN), GLASS_OFF).clicked() {
+                if pill_button(ui, look, None, RichText::new("Disconnect"), GLASS).clicked() {
                     self.engine.send(Msg::Disconnect);
                 }
             } else {
                 pill(ui, look, if st.driver_missing { BAD } else { WARN }, if st.driver_missing { "Driver not installed" } else { "Not connected" });
-                if pill_button(ui, look, None, RichText::new("Connect").color(CYAN), GLASS_OFF).clicked() {
+                if pill_button(ui, look, None, RichText::new("Connect"), GLASS).clicked() {
                     self.engine.send(Msg::Connect);
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let tip = format!("Release everything and turn off keyboard mapping and automation ({})", self.cfg.panic_hotkey);
-                let text = RichText::new(format!("PANIC  {}", self.cfg.panic_hotkey)).color(BAD);
-                if pill_button(ui, look, None, text, GLASS_BAD).on_hover_text(tip).clicked() {
+                let text = RichText::new(format!("PANIC  {}", self.cfg.panic_hotkey)).color(Color32::WHITE);
+                if pill_button(ui, look, None, text, GLASS_PANIC).on_hover_text(tip).clicked() {
                     self.engine.send(Msg::Panic);
                 }
             });
@@ -439,11 +492,11 @@ impl App {
             .on_hover_text(format!("{}: click, then press a key", control.label()));
         let p = ui.painter();
         if waiting || resp.hovered() {
-            p.rect_filled(rect, 5.0, CYAN.gamma_multiply(if waiting { 0.28 } else { 0.12 }));
+            p.rect_filled(rect, (RADIUS - 6.0).min(rect.height() / 2.0), if waiting { GLASS_WARN } else { SURFACE_2 });
         }
         let key = if waiting { "PRESS A KEY" } else { index.map_or("--", |i| self.cfg.bindings[i].key.as_str()) };
-        let font = egui::FontId::proportional((rect.height() * 0.56).clamp(12.0, 17.0));
-        let small = egui::FontId::proportional((rect.height() * 0.48).clamp(11.0, 14.0));
+        let font = FontId::proportional((rect.height() * 0.56).clamp(12.0, 17.0));
+        let small = FontId::proportional((rect.height() * 0.48).clamp(11.0, 14.0));
         let (y, pad) = (rect.center().y, 8.0);
         let mut x = pad;
         if let Some(color) = icon {
@@ -451,13 +504,15 @@ impl App {
             x += 32.0;
         }
         let (left_align, right_align) = (egui::Align2::LEFT_CENTER, egui::Align2::RIGHT_CENTER);
-        let (label_at, key_at, a, b) = if right {
-            (pos2(rect.right() - x, y), pos2(rect.left() + pad, y), right_align, left_align)
-        } else {
-            (pos2(rect.left() + x, y), pos2(rect.right() - pad, y), left_align, right_align)
-        };
-        p.text(label_at, a, text, font, icon.unwrap_or(CYAN));
-        p.text(key_at, b, key, small, if waiting { WARN } else { MUTED });
+        let (label_at, a) = if right { (rect.right() - x, right_align) } else { (rect.left() + x, left_align) };
+        p.text(pos2(label_at, y), a, text, font, TEXT);
+        // The key sits on a small capsule, like a key cap.
+        let key = p.layout_no_wrap(key.into(), small, if waiting { WARN } else { TEXT });
+        let cap = vec2(key.size().x + 16.0, (rect.height() * 0.8).min(22.0)).max(Vec2::splat(rect.height().min(22.0)));
+        let cap_x = if right { rect.left() + pad + cap.x / 2.0 } else { rect.right() - pad - cap.x / 2.0 };
+        let cap = Rect::from_center_size(pos2(cap_x, y), cap);
+        p.rect_filled(cap, cap.height() / 2.0, SURFACE_2);
+        p.galley(cap.center() - key.size() / 2.0, key, TEXT);
         if resp.clicked() {
             self.toggle_rebind(target);
         }
@@ -467,11 +522,11 @@ impl App {
         let full = ui.max_rect();
         let c = full.center().x;
         let (w, h) = (full.width(), full.height());
-        let text = |ui: &Ui, y: f32, size: f32, s: &str| {
-            ui.painter().text(pos2(c, y), egui::Align2::CENTER_CENTER, s, egui::FontId::proportional(size), CYAN);
+        let text = |ui: &Ui, y: f32, font: FontId, color: Color32, s: &str| {
+            ui.painter().text(pos2(c, y), egui::Align2::CENTER_CENTER, s, font, color);
         };
-        text(ui, full.top() + 24.0, 32.0, "Virtual Joystick");
-        text(ui, full.top() + 48.0, 13.0, &format!("Virtual {} controller", self.cfg.pad_name()));
+        text(ui, full.top() + 23.0, FontId::new(29.0, heavy()), Color32::WHITE, "Virtual Joystick");
+        text(ui, full.top() + 47.0, FontId::proportional(13.0), MUTED, &format!("Virtual {} controller", self.cfg.pad_name()));
         for (i, (label, on, key)) in [
             ("KEYBOARD MAPPING", st.keyboard_on, &self.cfg.keyboard_hotkey),
             ("AUTOMATION", st.automation_on, &self.cfg.automation_hotkey),
@@ -479,8 +534,8 @@ impl App {
             let r = Rect::from_center_size(pos2(c, full.top() + 73.0 + i as f32 * 31.0), vec2(230.0, 26.0));
             let left = (i == 1 && on).then(|| st.next.iter().flatten().min()).flatten().map_or(String::new(), |at| format!("  {}", countdown(*at)));
             let label = format!("{label}: {}{left}   {key}", if on { "ON" } else { "OFF" });
-            let (color, tint) = if on { (Color32::WHITE, GLASS_ON) } else { (CYAN, GLASS_OFF) };
-            if pill_button(ui, look, Some(r), RichText::new(label).size(14.0).color(color), tint).clicked() {
+            let (color, tint) = if on { (Color32::WHITE, GLASS_ON) } else { (TEXT, GLASS) };
+            if pill_button(ui, look, Some(r), RichText::new(label).size(13.0).color(color), tint).clicked() {
                 self.engine.send(if i == 0 { Msg::SetKeyboard(!on) } else { Msg::SetAutomation(!on) });
             }
         }
@@ -519,25 +574,21 @@ impl App {
             self.engine.send(Msg::Screen(wanted));
         }
 
-        const Y: Color32 = Color32::from_rgb(64, 226, 200);
-        const X: Color32 = Color32::from_rgb(214, 140, 220);
-        const B: Color32 = Color32::from_rgb(240, 104, 124);
-        const A: Color32 = Color32::from_rgb(140, 170, 230);
         type Row = (Control, &'static str, Option<Color32>);
         let panels: [(&str, &[Row]); 4] = [
             ("", &[(Control::DpadUp, "DPAD UP", Some(CYAN)), (Control::DpadLeft, "DPAD LEFT", Some(CYAN)), (Control::DpadRight, "DPAD RIGHT", Some(CYAN)), (Control::DpadDown, "DPAD DOWN", Some(CYAN))]),
             ("LEFT JOYSTICK", &[(Control::LeftUp, "UP", None), (Control::LeftDown, "DOWN", None), (Control::LeftLeft, "LEFT", None), (Control::LeftRight, "RIGHT", None), (Control::L3, "LS CLICK", None)]),
             ("RIGHT JOYSTICK", &[(Control::RightUp, "UP", None), (Control::RightDown, "DOWN", None), (Control::RightLeft, "LEFT", None), (Control::RightRight, "RIGHT", None), (Control::R3, "RS CLICK", None)]),
-            ("", &[(Control::Y, "Y BUTTON", Some(Y)), (Control::X, "X BUTTON", Some(X)), (Control::B, "B BUTTON", Some(B)), (Control::A, "A BUTTON", Some(A))]),
+            ("", &[(Control::Y, "Y BUTTON", Some(TRIANGLE)), (Control::X, "X BUTTON", Some(SQUARE)), (Control::B, "B BUTTON", Some(CIRCLE)), (Control::A, "A BUTTON", Some(CROSS))]),
         ];
         let gap = 16.0;
         let pw = (w - 80.0 - gap * 3.0) / 4.0;
         for (i, (title, rows)) in panels.into_iter().enumerate() {
             let r = Rect::from_min_size(pos2(full.left() + 40.0 + i as f32 * (pw + gap), panels_top), vec2(pw, panel_h));
-            ui.painter().add(look.panel(r, 12.0, GLASS));
+            ui.painter().add(look.panel(r, RADIUS, GLASS));
             let mut top = r.top() + 6.0;
             if !title.is_empty() {
-                ui.painter().text(pos2(r.left() + 14.0, top + 11.0), egui::Align2::LEFT_CENTER, title, egui::FontId::proportional(17.0), CYAN);
+                ui.painter().text(pos2(r.left() + 14.0, top + 11.0), egui::Align2::LEFT_CENTER, title, FontId::new(14.0, heavy()), CYAN);
                 top += 23.0;
             }
             let rh = (r.bottom() - 6.0 - top) / rows.len() as f32;
@@ -548,9 +599,9 @@ impl App {
         }
         if let Some(n) = &self.notice {
             let r = Rect::from_center_size(pos2(c, panels_top - 20.0), vec2(560.0, 28.0));
-            ui.painter().rect_filled(r, 6.0, BG);
-            ui.painter().rect_stroke(r, 6.0, Stroke::new(1.0, WARN), egui::StrokeKind::Inside);
-            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, n, egui::FontId::proportional(14.0), WARN);
+            // Nearly opaque: it lies on the controller, which glass does not show.
+            ui.painter().add(look.panel(r, 14.0, GLASS_WARN));
+            ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, n, FontId::proportional(14.0), WARN);
         }
 
         let corner = Rect::from_min_size(full.min + vec2(24.0, 12.0), vec2(w - 48.0, 32.0));
@@ -558,35 +609,41 @@ impl App {
     }
 
     fn footer(&mut self, ui: &mut Ui, look: &Look) {
-        let r = ui.max_rect();
-        let tabs = [(Tab::Controller, Control::A, "CONTROLLER"), (Tab::Keyboard, Control::X, "KEYBOARD"), (Tab::Automation, Control::Y, "AUTOMATION"), (Tab::Settings, Control::B, "SETTINGS")];
+        let bar = footer_bar(look.screen);
+        let tabs = [
+            (Tab::Controller, Control::A, CROSS, "CONTROLLER"),
+            (Tab::Keyboard, Control::X, SQUARE, "KEYBOARD"),
+            (Tab::Automation, Control::Y, TRIANGLE, "AUTOMATION"),
+            (Tab::Settings, Control::B, CIRCLE, "SETTINGS"),
+        ];
         let now = tabs.iter().position(|t| t.0 == self.tab).unwrap_or(0);
         let mut go = None;
-        for (x, label, to) in [(r.left() + 62.0, "L1", (now + 3) % 4), (r.right() - 62.0, "R1", (now + 1) % 4)] {
-            let chip = Rect::from_center_size(pos2(x, r.center().y), vec2(42.0, 22.0));
+        for (x, label, to) in [(bar.left() + 32.0, "L1", (now + 3) % 4), (bar.right() - 32.0, "R1", (now + 1) % 4)] {
+            let chip = Rect::from_center_size(pos2(x, bar.center().y), vec2(48.0, 28.0));
             let resp = ui.interact(chip, ui.scope_id().with(label), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-            ui.painter().add(look.panel(chip, 8.0, if resp.hovered() { GLASS_ON } else { GLASS_TAB }));
-            ui.painter().text(chip.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(13.0), Color32::WHITE);
+            ui.painter().rect_filled(chip, CAPSULE, if resp.hovered() || resp.has_focus() { SURFACE_3 } else { SURFACE_2 });
+            ui.painter().text(chip.center(), egui::Align2::CENTER_CENTER, label, FontId::proportional(13.0), TEXT);
             if resp.clicked() {
                 go = Some(to);
             }
         }
-        let w = 150.0;
-        for (i, (_, icon, label)) in tabs.iter().enumerate() {
-            let cell = Rect::from_center_size(pos2(r.center().x + (i as f32 - 1.5) * w, r.center().y), vec2(w - 6.0, 32.0));
+        let cell = |i: f32| Rect::from_center_size(pos2(bar.center().x + (i - 1.5) * TAB_WIDTH, bar.center().y), vec2(TAB_WIDTH - 4.0, bar.height() - 8.0));
+        // The selection flows to a new tab: one end moves faster than the other, then both rest.
+        let [fast, slow] = [0.14_f32, 0.26].map(|secs| ui.ctx().animate_value_with_time(ui.scope_id().with(secs.to_bits()), now as f32, secs));
+        let chosen = cell(fast).union(cell(slow));
+        ui.painter().add(look.panel(chosen, chosen.height() / 2.0, GLASS_TAB));
+        for (i, (_, icon, color, label)) in tabs.iter().enumerate() {
+            let cell = cell(i as f32);
             let resp = ui.interact(cell, ui.scope_id().with(("tab", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-            let color = if i == now || resp.hovered() { CYAN } else { TEXT };
             let p = ui.painter();
-            if i == now {
-                p.add(look.panel(cell, 12.0, GLASS_TAB));
+            if resp.has_focus() {
+                p.rect_stroke(cell, cell.height() / 2.0, Stroke::new(1.5, CYAN), egui::StrokeKind::Inside);
             }
-            let at = pos2(cell.left() + 18.0, cell.center().y);
-            p.circle_filled(at, 12.0, Color32::WHITE);
-            symbol(p, *icon, at, Color32::from_rgb(40, 60, 84));
-            p.text(pos2(at.x + 20.0, at.y), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(14.0), color);
-            if i == now {
-                p.line_segment([pos2(at.x + 20.0, cell.bottom() - 4.0), pos2(cell.right() - 10.0, cell.bottom() - 4.0)], Stroke::new(2.0, CYAN));
-            }
+            let bright = i == now || resp.hovered();
+            let text = p.layout_no_wrap((*label).into(), FontId::new(13.0, heavy()), if bright { Color32::WHITE } else { MUTED });
+            let left = cell.center().x - (text.size().x + 22.0) / 2.0;
+            symbol(p, *icon, pos2(left + 6.0, cell.center().y), *color);
+            p.galley(pos2(left + 22.0, cell.center().y - text.size().y / 2.0), text, TEXT);
             if resp.clicked() {
                 go = Some(i);
             }
@@ -599,7 +656,7 @@ impl App {
 
     fn driver_banner(&self, ui: &mut Ui, look: &Look) {
         error_card(ui, look, |ui| {
-            ui.label(RichText::new("The ViGEmBus driver is not installed").strong().color(BAD));
+            ui.label(title("The ViGEmBus driver is not installed").color(BAD));
             ui.label("Windows cannot create a virtual controller without it. Install it once (needs administrator rights), then press Connect.");
             if ui.button("Open the driver download page").clicked() {
                 let _ = std::process::Command::new(std::env::var("SystemRoot").map_or_else(|_| "cmd".into(), |r| format!("{r}\\System32\\cmd.exe"))).args(["/C", "start", "", DRIVER_URL]).spawn();
@@ -610,11 +667,11 @@ impl App {
     fn keyboard_tab(&mut self, ui: &mut Ui, st: &Status, look: &Look) {
         card(ui, look, |ui| {
             ui.horizontal(|ui| {
-                if switch(ui, st.keyboard_on) {
+                if switch(ui, st.keyboard_on).clicked() {
                     self.engine.send(Msg::SetKeyboard(!st.keyboard_on));
                 }
                 ui.vertical(|ui| {
-                    ui.label(RichText::new("Keyboard mapping").strong());
+                    ui.label(title("Keyboard mapping"));
                     ui.label(caption(&format!(
                         "Works in every window except administrator ones. Toggle anywhere with {}.",
                         self.cfg.keyboard_hotkey
@@ -625,7 +682,7 @@ impl App {
         ui.add_space(4.0);
         card(ui, look, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Key bindings").strong());
+                ui.label(title("Key bindings"));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.button("Reset to defaults").clicked() {
                         self.cancel_rebind();
@@ -682,11 +739,11 @@ impl App {
     fn automation_tab(&mut self, ui: &mut Ui, st: &Status, look: &Look) {
         card(ui, look, |ui| {
             ui.horizontal(|ui| {
-                if switch(ui, st.automation_on) {
+                if switch(ui, st.automation_on).clicked() {
                     self.engine.send(Msg::SetAutomation(!st.automation_on));
                 }
                 ui.vertical(|ui| {
-                    ui.label(RichText::new("Automation").strong());
+                    ui.label(title("Automation"));
                     ui.label(caption(&format!(
                         "Presses controls on a timer through the virtual pad. Toggle with {}; \
                          {} releases everything.",
@@ -708,7 +765,10 @@ impl App {
             for (i, a) in self.cfg.actions.iter_mut().enumerate() {
                 card(ui, look, |ui| {
                     ui.horizontal(|ui| {
-                        changed |= ui.checkbox(&mut a.enabled, "").changed();
+                        if switch(ui, a.enabled).clicked() {
+                            a.enabled = !a.enabled;
+                            changed = true;
+                        }
                         changed |= control_combo(ui, ("auto", i), &mut a.control);
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if remove_icon(ui).on_hover_text("Remove this action").clicked() {
@@ -745,7 +805,7 @@ impl App {
                             a.max_secs = a.min_secs;
                         }
                         changed |= min_changed;
-                        changed |= ui.checkbox(&mut a.random, "random time").on_hover_text("Wait a different time before each press, between two limits").changed();
+                        changed |= toggle(ui, &mut a.random, "random time").on_hover_text("Wait a different time before each press, between two limits").changed();
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let (text, color) = match st.next.get(i).copied().flatten() {
                                 _ if !st.automation_on || !a.enabled => ("off".into(), MUTED),
@@ -775,7 +835,7 @@ impl App {
         ui.columns(2, |cols| {
             let ui = &mut cols[0];
             card(ui, look, |ui| {
-                ui.label(RichText::new("Controller type").strong());
+                ui.label(title("Controller type"));
                 ui.label(caption("Changing this unplugs the controller and plugs in the other type."));
                 let xbox = ui.radio_value(&mut self.cfg.ps4_pad, false, "Xbox 360: works in most games").changed();
                 if ui.radio_value(&mut self.cfg.ps4_pad, true, "PS4: for games that ignore Xbox controllers while you alt-tab, such as FiveM").changed() || xbox {
@@ -784,7 +844,7 @@ impl App {
             });
             ui.add_space(4.0);
             card(ui, look, |ui| {
-                ui.label(RichText::new("Global hotkeys").strong());
+                ui.label(title("Global hotkeys"));
                 ui.label(caption("Work in any window except administrator ones, also while this one is minimized."));
                 ui.add_space(4.0);
                 egui::Grid::new("hotkeys").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
@@ -798,21 +858,21 @@ impl App {
             });
             let ui = &mut cols[1];
             card(ui, look, |ui| {
-                ui.label(RichText::new("Window").strong());
+                ui.label(title("Window"));
                 let mut changed = false;
-                if ui.checkbox(&mut self.cfg.always_on_top, "Keep this window on top").changed() {
+                if toggle(ui, &mut self.cfg.always_on_top, "Keep this window on top").changed() {
                     let level = if self.cfg.always_on_top { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal };
                     ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
                     changed = true;
                 }
-                changed |= ui.checkbox(&mut self.cfg.keyboard_on_at_start, "Keyboard mapping on at startup").changed();
+                changed |= toggle(ui, &mut self.cfg.keyboard_on_at_start, "Keyboard mapping on at startup").changed();
                 if changed {
                     self.commit();
                 }
             });
             ui.add_space(4.0);
             card(ui, look, |ui| {
-                ui.label(RichText::new("About").strong());
+                ui.label(title("About"));
                 ui.label(caption(&format!("Settings file: {}", self.path.display())));
                 ui.label(caption("Windows does not deliver keys to this app while an administrator (elevated) window has focus. Hotkeys, including Panic, then stop working until you leave that window; the on-screen Panic button always works. Run this app as administrator to match an elevated game."));
                 ui.label(caption("The keyboard listener sees every key and keeps only its up/down state in memory; it acts on your bindings and hotkeys. Nothing you type is logged or saved."));
@@ -827,10 +887,11 @@ impl App {
 
     fn log_panel(&self, ui: &mut Ui, st: &Status, look: &Look) {
         let r = ui.available_rect_before_wrap();
-        ui.painter().add(look.panel(r.expand2(vec2(0.0, 4.0)), 12.0, GLASS));
+        ui.painter().add(look.panel(r.expand2(vec2(0.0, 4.0)), RADIUS, GLASS));
         ui.scope_builder(egui::UiBuilder::new().max_rect(r.shrink2(vec2(15.0, 4.0))), |ui| {
-            ui.label(RichText::new("Activity").strong());
+            ui.label(title("Activity"));
             egui::ScrollArea::vertical().stick_to_bottom(true).auto_shrink([false, false]).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 3.0;
                 for line in &st.log {
                     let color = if line.contains("ERROR") {
                         BAD
@@ -844,6 +905,13 @@ impl App {
             });
         });
     }
+}
+
+const TAB_WIDTH: f32 = 146.0;
+
+/// The floating tab bar at the bottom of the window.
+fn footer_bar(screen: Rect) -> Rect {
+    Rect::from_center_size(pos2(screen.center().x, screen.bottom() - 27.0), vec2(4.0 * TAB_WIDTH + 124.0, 40.0))
 }
 
 /// The PlayStation shape or D-pad arrow for a control.
@@ -898,9 +966,9 @@ impl App {
         let look = &Look { glass: self.glass.get_or_insert_with(|| Glass::load(&ctx)).clone(), screen };
         ui.painter().add(look.glass.backdrop(screen));
         // The footer bar, painted here so that the footer panel does not clip its shadow.
-        let bar = Rect::from_min_max(pos2(screen.left() + 10.0, screen.bottom() - 42.0), screen.max - vec2(10.0, 3.0));
-        ui.painter().add(look.panel(bar, 14.0, GLASS));
-        egui::Panel::bottom("footer").exact_size(46.0).frame(Frame::new()).show(ui, |ui| self.footer(ui, look));
+        let bar = footer_bar(screen);
+        ui.painter().add(look.panel(bar, bar.height() / 2.0, GLASS));
+        egui::Panel::bottom("footer").exact_size(50.0).frame(Frame::new()).show(ui, |ui| self.footer(ui, look));
         if st.driver_missing || st.hook_failed || st.connect_error.is_some() {
             egui::Panel::top("problems").frame(Frame::new().inner_margin(Margin { left: 24, right: 24, top: 8, bottom: 16 })).show(ui, |ui| {
                 if st.driver_missing {
@@ -908,13 +976,13 @@ impl App {
                 }
                 if let Some(e) = &st.connect_error {
                     error_card(ui, look, |ui| {
-                        ui.label(RichText::new("The controller could not be plugged in").strong().color(BAD));
+                        ui.label(title("The controller could not be plugged in").color(BAD));
                         ui.label(format!("The ViGEmBus driver answered: {e}. Press Connect to try again. If that keeps failing, restart Windows."));
                     });
                 }
                 if st.hook_failed {
                     error_card(ui, look, |ui| {
-                        ui.label(RichText::new("Keyboard listener unavailable").strong().color(BAD));
+                        ui.label(title("Keyboard listener unavailable").color(BAD));
                         ui.label("Windows refused the global keyboard hook, so key bindings and hotkeys will not work. The on-screen pad still does.");
                     });
                 }
@@ -1053,6 +1121,17 @@ mod tests {
         assert!(rx.try_iter().any(|m| matches!(m, Msg::SetAutomation(true))));
         r.click("PANIC  F10");
         assert!(rx.try_iter().any(|m| matches!(m, Msg::Panic)));
+    }
+
+    #[test]
+    fn the_moving_tab_selection_comes_to_rest() {
+        let mut r = Rig::new(Tab::Controller);
+        r.click("SETTINGS");
+        assert!(r.ctx.has_requested_repaint());
+        for _ in 0..10 {
+            r.frame(vec![]);
+        }
+        assert!(!r.ctx.has_requested_repaint());
     }
 
     #[test]

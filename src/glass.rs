@@ -1,4 +1,5 @@
-//! Glass panels: a painted backdrop, and panels that show it blurred and bent at the rim.
+//! Glass panels: a painted backdrop, and panels that show it blurred, with a clear rim that
+//! bends it like the edge of a lens and catches the light on two sides.
 
 use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2};
 use std::sync::OnceLock;
@@ -17,44 +18,47 @@ const WIDTH: usize = 590;
 const HEIGHT: usize = 340;
 const BASE: Rgb = [6.0, 16.0, 32.0];
 /// Soft lights: centre x, centre y, radius, added colour.
-const GLOWS: [(f32, f32, f32, Rgb); 4] = [
-    (110.0, 30.0, 270.0, [2.0, 18.0, 26.0]),
-    (480.0, 20.0, 190.0, [0.0, 10.0, 20.0]),
-    (540.0, 320.0, 280.0, [12.0, 7.0, 30.0]),
-    (60.0, 330.0, 200.0, [9.0, 4.0, 20.0]),
+const GLOWS: [(f32, f32, f32, Rgb); 6] = [
+    (70.0, 20.0, 300.0, [0.0, 36.0, 64.0]),
+    (520.0, 10.0, 260.0, [14.0, 26.0, 84.0]),
+    (560.0, 330.0, 280.0, [66.0, 10.0, 84.0]),
+    (40.0, 340.0, 250.0, [26.0, 14.0, 92.0]),
+    (300.0, 350.0, 230.0, [0.0, 34.0, 60.0]),
+    (300.0, 150.0, 280.0, [6.0, 11.0, 46.0]),
 ];
 /// Slanted light streaks: height at the left edge, half width.
-const STREAKS: [(f32, f32); 2] = [(215.0, 34.0), (395.0, 20.0)];
-const STREAK_COLOR: Rgb = [3.0, 8.0, 12.0];
+const STREAKS: [(f32, f32); 2] = [(215.0, 60.0), (395.0, 36.0)];
+const STREAK_COLOR: Rgb = [6.0, 12.0, 28.0];
 /// Triangle, circle, cross and square: centre x, centre y, size.
 const SYMBOLS: [(f32, f32, f32); 4] =
     [(92.0, 96.0, 72.0), (505.0, 250.0, 62.0), (498.0, 78.0, 58.0), (88.0, 262.0, 48.0)];
-const SYMBOL_COLOR: Rgb = [7.0, 18.0, 25.0];
+const SYMBOL_COLOR: Rgb = [15.0, 20.0, 44.0];
 /// Half the line width of the symbols.
 const SYMBOL_LINE: f32 = 4.5;
 
 /// Blur strength: the box radius of each of the three blur passes.
 const BLUR: usize = 6;
 /// How much livelier the blurred picture is than the sharp one.
-const BLUR_GAIN: f32 = 1.7;
+const BLUR_GAIN: f32 = 1.2;
 
 // The glass. Distances are in points.
-/// Width of the rim that bends the backdrop.
+/// Width of the clear rim that bends the backdrop. Text starts further in.
 const RIM: f32 = 14.0;
 /// How far the very edge of the rim bends it.
-const BEND: f32 = 26.0;
+const BEND: f32 = 34.0;
 /// Share of the tint left at the very edge, where the glass is clearest.
-const EDGE_TINT: f32 = 0.4;
+const EDGE_TINT: f32 = 0.25;
 /// Colour of the light on the glass.
 const LIGHT: Color32 = Color32::from_rgb(225, 245, 255);
 /// Direction from the glass towards the light.
-const LIGHT_FROM: Vec2 = vec2(-0.5, -0.866);
-/// Strength of the thin bright line, of the glow under the top edge, and of the bottom shade.
-const LINE: f32 = 0.55;
-const SHINE: f32 = 0.16;
-const SHADE: f32 = 0.35;
+const LIGHT_FROM: Vec2 = vec2(-0.6, -0.8);
+/// Strength of the thin bright line, and of the glow inside the edge.
+const LINE: f32 = 0.85;
+const SHINE: f32 = 0.3;
+/// How much of that light leaves again on the side away from it.
+const FAR_SIDE: f32 = 0.6;
 /// Opacity (0 to 255) and largest softness of the drop shadow.
-const SHADOW_ALPHA: u8 = 90;
+const SHADOW_ALPHA: u8 = 80;
 const SHADOW_BLUR: f32 = 24.0;
 
 /// The two pictures of the backdrop. Cloning only copies the handles.
@@ -97,7 +101,7 @@ impl Glass {
         let rim = RIM.min(half * 0.6);
         let soft = (rim / 12.0).min(0.5);
         let mut insets = vec![-soft, soft];
-        insets.extend((1..=6u8).map(|i| rim * f32::from(i) / 6.0));
+        insets.extend((1..=8u8).map(|i| rim * f32::from(i) / 8.0));
 
         let blur = SHADOW_BLUR.min(half);
         let shadow = Shadow {
@@ -107,17 +111,33 @@ impl Glass {
             color: Color32::from_black_alpha(SHADOW_ALPHA),
         };
 
-        // The blurred backdrop. Near the edge it is read from further inside, like through a lens.
-        let body = rings(self.blurred.id(), rect, radius, &insets, true, |pos, out, inset| {
+        // How much light the edge catches at a point, 0 to 1: most at the corner nearest to the
+        // light and, a little less, at the opposite one. It fades along the sides between them.
+        let lit = |pos: Pos2, out: Vec2| {
+            let place = 2.0 * (pos - rect.center()) / rect.size();
+            let facing = out.dot(LIGHT_FROM);
+            let side = if facing > 0.0 { 1.0 } else { FAR_SIDE };
+            side * facing.abs() * (place.dot(LIGHT_FROM) / 1.4).abs().min(1.0)
+        };
+
+        // Near the edge the backdrop is read from further inside, like through a lens.
+        let lens = |pos: Pos2, out: Vec2, inset: f32| {
             let from = pos - out * (BEND * rim / RIM * nearness(inset, rim));
             let at = (from - screen.min) / screen.size();
-            let uv = pos2(at.x.clamp(0.0, 1.0), at.y.clamp(0.0, 1.0));
-            (uv, if inset < 0.0 { Color32::TRANSPARENT } else { Color32::WHITE })
+            pos2(at.x.clamp(0.0, 1.0), at.y.clamp(0.0, 1.0))
+        };
+        let body = rings(self.blurred.id(), rect, radius, &insets, true, |pos, out, inset| {
+            (lens(pos, out, inset), if inset < 0.0 { Color32::TRANSPARENT } else { Color32::WHITE })
+        });
+        // The rim is clear: there the sharp backdrop shows, or the bend would be blurred away.
+        let edge = rings(self.sharp.id(), rect, radius, &insets, false, |pos, out, inset| {
+            let clear = if inset < 0.0 { 0.0 } else { (2.0 - 2.0 * inset / rim).clamp(0.0, 1.0) };
+            (lens(pos, out, inset), Color32::WHITE.gamma_multiply(clear))
         });
 
-        // The tint, with a glow under the top edge and a shade above the bottom edge.
+        // The tint, with a glow inside the edges that catch the light.
         let white = TextureId::default();
-        let cover = rings(white, rect, radius, &insets, true, |_, out, inset| {
+        let cover = rings(white, rect, radius, &insets, true, |pos, out, inset| {
             if inset < 0.0 {
                 return (WHITE_UV, Color32::TRANSPARENT);
             }
@@ -125,23 +145,20 @@ impl Glass {
             let depth = (inset / rim).min(1.0);
             let color = tint
                 .gamma_multiply(lerp(EDGE_TINT..=1.0, depth))
-                .blend(LIGHT.gamma_multiply(SHINE * near * (-out.y).max(0.0)))
-                .blend(Color32::BLACK.gamma_multiply(SHADE * near * out.y.max(0.0)));
+                .blend(LIGHT.gamma_multiply(SHINE * near * lit(pos, out)));
             (WHITE_UV, color)
         });
 
-        // The thin line of light: bright at the top left, nearly gone at the bottom.
+        // The thin line of light: bright towards the light and opposite it, faint in between.
         let line = [-soft, soft, 2.0 * soft, 4.0 * soft];
         let line = rings(white, rect, radius, &line, false, |pos, out, inset| {
             if !(0.0..3.0 * soft).contains(&inset) {
                 return (WHITE_UV, Color32::TRANSPARENT);
             }
-            let down = ((pos.y - rect.top()) / rect.height()).clamp(0.0, 1.0);
-            let lit = out.dot(LIGHT_FROM).max(0.0) * (1.0 - 0.7 * down) + 0.1;
-            (WHITE_UV, LIGHT.gamma_multiply(LINE * lit))
+            (WHITE_UV, LIGHT.gamma_multiply(LINE * (0.15 + 0.85 * lit(pos, out))))
         });
 
-        Shape::Vec(vec![shadow.as_shape(rect, radius).into(), body, cover, line])
+        Shape::Vec(vec![shadow.as_shape(rect, radius).into(), body, edge, cover, line])
     }
 }
 
@@ -323,7 +340,7 @@ mod tests {
             for radius in [0.0, 12.0, 99.0] {
                 let tint = Color32::from_rgba_unmultiplied(6, 18, 34, 140);
                 let found = meshes(glass.panel(screen, rect, radius, tint));
-                assert_eq!(found.len(), if drawn { 3 } else { 0 }, "{rect:?}");
+                assert_eq!(found.len(), if drawn { 4 } else { 0 }, "{rect:?}");
                 if drawn {
                     assert_eq!(found[0].texture_id, glass.blurred.id());
                 }
@@ -335,6 +352,41 @@ mod tests {
                         assert!(rect.expand(1.0).contains(v.pos), "{rect:?} {radius}");
                     }
                 }
+            }
+        }
+    }
+
+    /// WCAG contrast of `text` on an opaque `ground`.
+    fn contrast(text: Color32, ground: Color32) -> f32 {
+        let light = |c: Color32| {
+            let [r, g, b, _] = eframe::egui::Rgba::from(c).to_array();
+            0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+        };
+        light(text) / light(ground)
+    }
+
+    #[test]
+    fn text_is_readable_everywhere_on_the_backdrop() {
+        use crate::ui::theme::*;
+        let [sharp, blurred] = pictures();
+        let over_glass = |field| GLASS.blend(field);
+        for (picture, tint, texts) in [
+            (&sharp, Color32::TRANSPARENT, &[TEXT, MUTED, CYAN, WARN][..]),
+            (&sharp, SURFACE_2, &[TEXT]),
+            (&sharp, SURFACE_3, &[TEXT]),
+            (&blurred, GLASS, &[TEXT, MUTED, CYAN, WARN, GOOD, BAD]),
+            (&blurred, over_glass(SURFACE_2), &[TEXT, MUTED, WARN]),
+            (&blurred, over_glass(SURFACE_3), &[TEXT, WARN]),
+            (&blurred, GLASS_BAD, &[TEXT, BAD]),
+            (&blurred, GLASS_WARN, &[TEXT, WARN]),
+            (&blurred, GLASS_PANIC.blend(SURFACE_2), &[Color32::WHITE]),
+            (&blurred, GLASS_ON.blend(SURFACE_2), &[Color32::WHITE]),
+            (&blurred, GLASS_TAB, &[Color32::WHITE]),
+        ] {
+            let ImageData::Color(image) = picture;
+            for &text in texts {
+                let worst = image.pixels.iter().map(|p| contrast(text, p.blend(tint))).fold(99.0, f32::min);
+                assert!(worst >= 4.5, "{text:?} on {tint:?}: {worst}");
             }
         }
     }
