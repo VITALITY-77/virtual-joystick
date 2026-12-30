@@ -32,12 +32,20 @@ _Avoid_: Macro, script, timed action
 The mode in which every enabled **Routine** runs. The code and the settings file say `automation`.
 _Avoid_: Bot, AFK mode, automation (in the app)
 
+**Phone link**:
+The mode in which a phone on the same network plays, through a page in its browser. Off until the user switches it on.
+_Avoid_: Remote, server, pairing
+
+**Gyro**:
+What the motion of the phone does: *Aim* moves the right stick, *Steer* the left one.
+_Avoid_: Motion control, tilt
+
 **Hotkey**:
 A key that switches **Keyboard mapping** or **Routines**, or triggers **Stop**, from any window.
 _Avoid_: Shortcut, binding
 
 **Stop**:
-Both modes off and every **Control** let go. The **Controller** stays plugged in. Settings files up to 1.1 say `panic_hotkey`.
+Both modes off, the **Phone link** closed and every **Control** let go. The **Controller** stays plugged in. Settings files up to 1.1 say `panic_hotkey`.
 _Avoid_: Panic, reset
 
 **Lost**:
