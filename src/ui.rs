@@ -6,7 +6,7 @@ use crate::engine::{Engine, Link, Msg, Screen, Status};
 use crate::glass::{beam, Flow, Glass};
 use crate::{keys, padview};
 use eframe::egui::{
-    self, pos2, vec2, Align, Color32, CornerRadius, FontFamily, FontId, Frame, Layout, Margin, Rect, RichText, Sense, Stroke, Ui, Vec2,
+    self, pos2, vec2, Align, Color32, CornerRadius, FontFamily, FontId, Frame, Layout, Margin, Rect, RichText, Role, Sense, Stroke, Ui, Vec2, WidgetInfo,
 };
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -197,7 +197,7 @@ fn mode_card(ui: &mut Ui, look: &Look, on: bool, name: &str, text: &str) -> bool
     let mut clicked = false;
     card(ui, look, |ui| {
         ui.horizontal(|ui| {
-            clicked = switch(ui, on).clicked();
+            clicked = switch(ui, on, name).clicked();
             ui.vertical(|ui| {
                 ui.label(title(name));
                 ui.label(caption(text));
@@ -227,17 +227,18 @@ fn button_glass(ui: &Ui, look: &Look, resp: &egui::Response, rect: Rect, tint: C
     let (hover, press) = (ease("hover", resp.hovered()), ease("press", resp.is_pointer_button_down_on()));
     let rect = rect.expand(2.0 * press);
     let radius = rect.height() / 2.0;
-    if resp.has_focus() {
-        ui.painter().rect_stroke(rect, radius, Stroke::new(1.5, CYAN), egui::StrokeKind::Inside);
+    let glass = look.panel(rect, radius, tint.blend(SURFACE_2.gamma_multiply(hover + 0.6 * press)));
+    if !resp.has_focus() {
+        return glass;
     }
-    look.panel(rect, radius, tint.blend(SURFACE_2.gamma_multiply(hover + 0.6 * press)))
+    vec![glass, egui::epaint::RectShape::stroke(rect, radius, Stroke::new(1.5, CYAN), egui::StrokeKind::Inside).into()].into()
 }
 
 /// A mode that can be on or off, as a glass capsule: dial, name, state and hotkey. A light runs
 /// around it while it is on. `left` is the share of the wait that is left.
 fn mode_button(ui: &mut Ui, look: &Look, place: Rect, name: &str, (on, state): (bool, &str), left: Option<f32>, hotkey: &str) -> egui::Response {
     let resp = ui.interact(place, ui.scope_id().with(("mode", name)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, name));
+    resp.widget_info(|| WidgetInfo::selected(Role::Switch, true, on, name));
     let lit = ui.ctx().animate_bool_with_time(resp.id.with("lit"), on, 0.25);
     let glass = button_glass(ui, look, &resp, place, GLASS.lerp_to_gamma(GLASS_ON, lit));
     let p = ui.painter();
@@ -278,14 +279,14 @@ fn key_cap(p: &egui::Painter, at: egui::Pos2, align: egui::Align2, height: f32, 
 const STOPPED_SECS: f32 = 2.8;
 
 /// Says that Stop worked: a dark capsule that springs out of the top edge and goes back.
-fn stopped_message(ctx: &egui::Context, screen: Rect, since: f32) {
+fn stopped_message(ctx: &egui::Context, screen: Rect, since: f32, motion: bool) {
     if since >= STOPPED_SECS {
         return;
     }
-    ctx.request_repaint();
+    ctx.request_repaint_after(Duration::from_millis(if motion { 0 } else { 250 }));
     // A spring that passes its goal once and comes to rest.
     let spring = |t: f32| 1.0 - (-9.0 * t).exp() * ((11.0 * t).cos() + 0.8 * (11.0 * t).sin());
-    let open = spring(since).min(spring((STOPPED_SECS - since) * 1.5)).max(0.0);
+    let open = if motion { spring(since).min(spring((STOPPED_SECS - since) * 1.5)).max(0.0) } else { 1.0 };
     let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("stopped")));
     let size = vec2(egui::lerp(120.0..=430.0, open), egui::lerp(20.0..=54.0, open));
     let rect = Rect::from_center_size(pos2(screen.center().x, screen.top() + egui::lerp(-30.0..=33.0, open)), size);
@@ -358,8 +359,9 @@ fn share_left(at: Instant, a: &config::AutoAction) -> f32 {
 }
 
 /// iOS-style switch with a capsule knob.
-fn switch(ui: &mut Ui, on: bool) -> egui::Response {
+fn switch(ui: &mut Ui, on: bool, name: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(50.0, 24.0), Sense::click());
+    resp.widget_info(|| WidgetInfo::selected(Role::Switch, true, on, name));
     let t = ui.ctx().animate_bool_responsive(resp.id, on);
     ui.painter().rect_filled(rect, 12.0, SURFACE_3.lerp_to_gamma(ACCENT, t));
     if resp.has_focus() {
@@ -372,7 +374,7 @@ fn switch(ui: &mut Ui, on: bool) -> egui::Response {
 
 /// A switch for a setting, with a label that can be clicked too.
 fn toggle(ui: &mut Ui, on: &mut bool, text: &str) -> egui::Response {
-    let mut resp = ui.horizontal(|ui| switch(ui, *on) | ui.add(egui::Label::new(RichText::new(text).color(TEXT)).sense(Sense::CLICK))).inner;
+    let mut resp = ui.horizontal(|ui| switch(ui, *on, text) | ui.add(egui::Label::new(RichText::new(text).color(TEXT)).sense(Sense::CLICK))).inner;
     if resp.clicked() {
         *on = !*on;
         resp.mark_changed();
@@ -381,9 +383,10 @@ fn toggle(ui: &mut Ui, on: &mut bool, text: &str) -> egui::Response {
 }
 
 /// Painted remove icon (no font glyph needed), red on hover.
-fn remove_icon(ui: &mut Ui) -> egui::Response {
+fn remove_icon(ui: &mut Ui, what: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
-    let hot = resp.hovered();
+    resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, what));
+    let hot = resp.hovered() || resp.has_focus();
     if hot {
         ui.painter().rect_filled(rect, CAPSULE, BAD.gamma_multiply(0.2));
     }
@@ -391,7 +394,7 @@ fn remove_icon(ui: &mut Ui) -> egui::Response {
     let stroke = Stroke::new(1.6, if hot { BAD } else { MUTED });
     ui.painter().line_segment([c + vec2(-4.5, -4.5), c + vec2(4.5, 4.5)], stroke);
     ui.painter().line_segment([c + vec2(-4.5, 4.5), c + vec2(4.5, -4.5)], stroke);
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(what)
 }
 
 fn pill(ui: &mut Ui, look: &Look, color: Color32, text: &str) {
@@ -552,7 +555,7 @@ impl App {
         } else if current.is_empty() {
             RichText::new("not set").color(MUTED)
         } else {
-            RichText::new(current).monospace().strong()
+            RichText::new(current).family(heavy())
         };
         let button = egui::Button::new(text).min_size(vec2(150.0, 28.0));
         if ui.add(button).clicked() {
@@ -599,11 +602,12 @@ impl App {
             .interact(rect, ui.scope_id().with(("label", text, control.label())), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(format!("{}: click, then press a key", control.label()));
+        let key = if waiting { "Press a key" } else { index.map_or("–", |i| self.cfg.bindings[i].key.as_str()) };
+        resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("{}: {key}", control.label())));
         let p = ui.painter();
-        if waiting || resp.hovered() {
+        if waiting || resp.hovered() || resp.has_focus() {
             p.rect_filled(rect, (RADIUS - 6.0).min(rect.height() / 2.0), if waiting { GLASS_WARN } else { SURFACE_2 });
         }
-        let key = if waiting { "Press a key" } else { index.map_or("–", |i| self.cfg.bindings[i].key.as_str()) };
         let font = FontId::proportional((rect.height() * 0.56).clamp(12.0, 15.0));
         let (y, pad) = (rect.center().y, 8.0);
         let mut x = pad;
@@ -729,6 +733,7 @@ impl App {
         for (x, label, to) in [(bar.left() + 32.0, "L1", (now + 3) % 4), (bar.right() - 32.0, "R1", (now + 1) % 4)] {
             let chip = Rect::from_center_size(pos2(x, bar.center().y), vec2(48.0, 28.0));
             let resp = ui.interact(chip, ui.scope_id().with(label), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, if label == "L1" { "Previous page" } else { "Next page" }));
             ui.painter().rect_filled(chip, CAPSULE, if resp.hovered() || resp.has_focus() { SURFACE_3 } else { SURFACE_2 });
             ui.painter().text(chip.center(), egui::Align2::CENTER_CENTER, label, FontId::proportional(13.0), TEXT);
             if resp.clicked() {
@@ -745,6 +750,7 @@ impl App {
         for (i, (_, icon, color, label)) in tabs.iter().enumerate() {
             let cell = cell(i as f32);
             let resp = ui.interact(cell, ui.scope_id().with(("tab", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            resp.widget_info(|| WidgetInfo::selected(Role::Tab, true, i == now, *label));
             let p = ui.painter();
             if resp.has_focus() {
                 p.rect_stroke(cell, cell.height() / 2.0, Stroke::new(1.5, CYAN), egui::StrokeKind::Inside);
@@ -816,7 +822,7 @@ impl App {
                                 let key = self.cfg.bindings[i].key.clone();
                                 self.key_button(ui, Rebind::Binding(i), &key);
                                 changed |= control_combo(ui, ("bind", i), &mut self.cfg.bindings[i].control);
-                                if remove_icon(ui).on_hover_text("Remove this binding").clicked() {
+                                if remove_icon(ui, "Remove this binding").clicked() {
                                     remove = Some(i);
                                 }
                                 ui.end_row();
@@ -863,13 +869,13 @@ impl App {
             for (i, a) in self.cfg.actions.iter_mut().enumerate() {
                 card(ui, look, |ui| {
                     ui.horizontal(|ui| {
-                        if switch(ui, a.enabled).clicked() {
+                        if switch(ui, a.enabled, "This routine").clicked() {
                             a.enabled = !a.enabled;
                             changed = true;
                         }
                         changed |= control_combo(ui, ("auto", i), &mut a.control);
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if remove_icon(ui).on_hover_text("Remove this routine").clicked() {
+                            if remove_icon(ui, "Remove this routine").clicked() {
                                 remove = Some(i);
                             }
                         });
@@ -1083,7 +1089,7 @@ impl App {
         let look = &Look { glass, flow: Flow::new(screen, self.time), screen, time: self.time };
         ui.painter().add(look.glass.backdrop(&look.flow));
         if let Some(at) = st.stopped {
-            stopped_message(&ctx, screen, at.elapsed().as_secs_f32());
+            stopped_message(&ctx, screen, at.elapsed().as_secs_f32(), self.motion);
         }
         // The footer bar, painted here so that the footer panel does not clip its shadow.
         let bar = footer_bar(screen);

@@ -17,7 +17,7 @@ panic = "abort"
 winresource = "0.1"
 
 [dependencies]
-eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts"] }
+eframe = { version = "0.37.0", default-features = false, features = ["accesskit", "glow", "default_fonts"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 rand = "0.8"
 serde = { version = "1.0.229", features = ["derive"] }

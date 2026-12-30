@@ -7,8 +7,8 @@ use crate::engine::Screen;
 use crate::pad::{self, Output};
 use crate::ui::theme;
 use eframe::egui::{
-    self, vec2, Color32, ColorImage, CursorIcon, Pos2, Rect, Sense, Shape, Stroke, StrokeKind,
-    TextureHandle, TextureOptions, Ui, Vec2,
+    self, vec2, Color32, ColorImage, CursorIcon, Pos2, Rect, Role, Sense, Shape, Stroke, StrokeKind,
+    TextureHandle, TextureOptions, Ui, Vec2, WidgetInfo,
 };
 
 /// The picture's area in the coordinates used below.
@@ -75,20 +75,20 @@ pub fn show(ui: &mut Ui, art: &Art, rect: Rect, out: &Output) -> Screen {
             s.buttons |= bit;
         }
     }
-    for (id, x, y, w, h, bit) in [
-        ("back", 362.0, 207.0, 18.0, 29.0, pad::BACK),
-        ("start", 662.0, 207.0, 18.0, 29.0, pad::START),
-        ("a", 711.0, 320.5, 41.0, 39.0, pad::BTN_A),
-        ("b", 758.2, 275.2, 41.0, 41.0, pad::BTN_B),
-        ("x", 664.8, 276.2, 41.0, 41.0, pad::BTN_X),
-        ("y", 711.8, 230.0, 41.0, 41.0, pad::BTN_Y),
-        ("du", 312.5, 242.0, 38.0, 39.0, pad::DPAD_UP),
-        ("dd", 311.2, 309.5, 38.0, 40.0, pad::DPAD_DOWN),
-        ("dl", 277.5, 275.0, 41.0, 37.0, pad::DPAD_LEFT),
-        ("dr", 346.0, 277.0, 41.0, 37.0, pad::DPAD_RIGHT),
+    for (id, name, x, y, w, h, bit) in [
+        ("back", "Select", 362.0, 207.0, 18.0, 29.0, pad::BACK),
+        ("start", "Start", 662.0, 207.0, 18.0, 29.0, pad::START),
+        ("a", "Cross, A", 711.0, 320.5, 41.0, 39.0, pad::BTN_A),
+        ("b", "Circle, B", 758.2, 275.2, 41.0, 41.0, pad::BTN_B),
+        ("x", "Square, X", 664.8, 276.2, 41.0, 41.0, pad::BTN_X),
+        ("y", "Triangle, Y", 711.8, 230.0, 41.0, 41.0, pad::BTN_Y),
+        ("du", "D-pad up", 312.5, 242.0, 38.0, 39.0, pad::DPAD_UP),
+        ("dd", "D-pad down", 311.2, 309.5, 38.0, 40.0, pad::DPAD_DOWN),
+        ("dl", "D-pad left", 277.5, 275.0, 41.0, 37.0, pad::DPAD_LEFT),
+        ("dr", "D-pad right", 346.0, 277.0, 41.0, 37.0, pad::DPAD_RIGHT),
     ] {
         let rounding = if id.len() == 1 { 20.5 } else { 8.0 };
-        if key(ui, id, v.rect(x, y, w, h), lit(bit), rounding) {
+        if key(ui, (id, name), v.rect(x, y, w, h), lit(bit), rounding) {
             s.buttons |= bit;
         }
     }
@@ -105,10 +105,11 @@ fn light(strength: f32) -> Color32 {
 }
 
 /// A face, D-pad or menu key; lit or held keys glow.
-fn key(ui: &mut Ui, id: &str, rect: Rect, lit: bool, rounding: f32) -> bool {
+fn key(ui: &mut Ui, (id, name): (&str, &str), rect: Rect, lit: bool, rounding: f32) -> bool {
     let resp = ui
         .interact(rect, ui.scope_id().with(("pad", id)), Sense::click_and_drag())
         .on_hover_cursor(CursorIcon::PointingHand);
+    resp.widget_info(|| WidgetInfo::selected(Role::Button, true, lit, name));
     let down = resp.is_pointer_button_down_on();
     let r = rounding.min(rect.width() / 2.0).min(rect.height() / 2.0);
     let p = ui.painter();
@@ -116,7 +117,7 @@ fn key(ui: &mut Ui, id: &str, rect: Rect, lit: bool, rounding: f32) -> bool {
         p.add(Shape::Rect(egui::epaint::RectShape::filled(rect.expand(5.0), r + 5.0, light(0.4)).with_blur_width(16.0)));
         p.rect_filled(rect, r, light(0.08));
         p.rect_stroke(rect, r, Stroke::new(1.5, Color32::WHITE), StrokeKind::Inside);
-    } else if resp.hovered() {
+    } else if resp.hovered() || resp.has_focus() {
         p.rect_stroke(rect, r, Stroke::new(1.5, theme::CYAN), StrokeKind::Outside);
     }
     down
@@ -157,6 +158,7 @@ fn shoulders(ui: &mut Ui, v: &View, right: bool, trigger_lit: bool, bumper_lit: 
     let mirror = |x: f32| if right { 1024.0 - x } else { x };
     let resp = ui
         .interact(v.rect(mirror(315.0), 156.0, 97.0, 53.0), ui.scope_id().with(("pad", "shoulders", right)), Sense::click_and_drag());
+    resp.widget_info(|| WidgetInfo::labeled(Role::GenericContainer, true, if right { "Right trigger and bumper" } else { "Left trigger and bumper" }));
     let down = resp.is_pointer_button_down_on();
     // While held, the place of the press decides, not where the pointer slid to.
     let at = if down { ui.input(|i| i.pointer.press_origin()) } else { resp.hover_pos() };
@@ -210,6 +212,7 @@ fn stick(ui: &mut Ui, art: &Art, v: &View, id: &str, x: f32, out: (i16, i16), pr
     let resp = ui
         .interact(rect, ui.scope_id().with(("pad", id)), Sense::drag())
         .on_hover_cursor(CursorIcon::Grab);
+    resp.widget_info(|| WidgetInfo::labeled(Role::GenericContainer, true, if id == "ls" { "Left stick" } else { "Right stick" }));
     let mut value = (0.0, 0.0);
     if resp.dragged() {
         if let Some(pos) = resp.interact_pointer_pos() {

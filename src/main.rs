@@ -42,7 +42,6 @@ fn work_area() -> egui::Rect {
 
 const TITLE: &str = "Virtual Joystick";
 
-/// The release build has no console, so a startup failure needs a window.
 /// Windows' "Animation effects" setting. On, if Windows does not say.
 fn animations_on() -> bool {
     let mut on = 1;
@@ -51,6 +50,7 @@ fn animations_on() -> bool {
     on != 0
 }
 
+/// The release build has no console, so a startup failure needs a window.
 fn error_box(text: &str) {
     let (text, title) = (single::wide(text), single::wide(TITLE));
     // SAFETY: both strings are NUL-terminated and outlive the call.

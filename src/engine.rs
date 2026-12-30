@@ -482,7 +482,7 @@ impl Core {
     fn set_keyboard(&mut self, on: bool) {
         if self.keyboard_on != on {
             self.keyboard_on = on;
-            self.log("INFO", if on { "Keyboard mapping ON" } else { "Keyboard mapping OFF" });
+            self.log("INFO", if on { "Keyboard mapping on" } else { "Keyboard mapping off" });
         }
     }
 
