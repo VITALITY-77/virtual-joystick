@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#030a1c">
+<title>Virtual Joystick</title>
+<link rel="icon" href="/v.png">
+<style>
+  :root {
+    --u: min(1vh, .5625vw);            /* a hundredth of the height, also on squarer screens */
+    --cyan: #5ad6fa; --text: #ecf4ff; --muted: #b8d2ec; --line: rgba(200,225,255,.30);
+    color-scheme: dark;
+    --glass: linear-gradient(160deg, rgba(120,170,255,.20), rgba(20,40,90,.30) 45%, rgba(10,20,50,.42));
+  }
+  @supports (height: 1dvh) { :root { --u: min(1dvh, .5625vw) } }
+  * { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent }
+  html, body { height: 100%; overflow: hidden; overscroll-behavior: none; background: #030a1c }
+  body {
+    color: var(--text); font: 600 calc(4.2*var(--u))/1.35 system-ui, "Segoe UI", Roboto, sans-serif;
+    touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  }
+  #back { position: fixed; inset: 0; width: 100%; height: 100% }
+  #pad { position: fixed; inset: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left) }
+  #pad > * { position: absolute }
+  .left { left: calc(var(--x)*var(--u)) } .right { right: calc(var(--x)*var(--u)) }
+  .at { top: calc(var(--y)*var(--u)); width: calc(var(--w)*var(--u)); height: calc(var(--h, var(--w))*var(--u)) }
+
+  /* Keys: black gloss with a lit symbol. */
+  .key {
+    display: grid; place-items: center; border: 0; padding: 0; color: var(--cyan); font: inherit; letter-spacing: .02em;
+    background: radial-gradient(120% 90% at 50% 0, #4a5666 0, #171c24 38%, #06080c 72%);
+    box-shadow: inset 0 calc(.35*var(--u)) calc(.5*var(--u)) rgba(255,255,255,.38), inset 0 calc(-.6*var(--u)) calc(1.2*var(--u)) rgba(60,120,255,.25), 0 calc(1.2*var(--u)) calc(2.6*var(--u)) rgba(0,0,0,.55);
+    transition: transform .07s, filter .07s;
+  }
+  .key svg { width: 52%; height: 52%; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round }
+  .round { border-radius: 50% } .bar { border-radius: calc(5*var(--u)); font-size: calc(5*var(--u)); color: var(--text) } .small { border-radius: calc(3.5*var(--u)); font-size: calc(3.4*var(--u)); color: var(--muted) }
+  .on { transform: scale(.94); filter: brightness(1.5); box-shadow: inset 0 0 calc(3*var(--u)) rgba(90,214,250,.8), 0 0 calc(4*var(--u)) rgba(90,214,250,.65) }
+  .face, .cross { border-radius: 50% }
+  .face .key { position: absolute; width: 38%; height: 38% }
+  .cross .key { position: absolute; width: 35%; height: 35%; border-radius: 26% }
+  .key[data-k=y], .key[data-k=up] { left: 50%; top: 0; translate: -50% } .key[data-k=a], .key[data-k=down] { left: 50%; bottom: 0; translate: -50% }
+  .key[data-k=x], .key[data-k=left] { left: 0; top: 50%; translate: 0 -50% } .key[data-k=b], .key[data-k=right] { right: 0; top: 50%; translate: 0 -50% }
+  .cross .key svg { fill: currentColor; stroke: none; width: 40%; height: 40% }
+
+  /* Sticks: a dark well and a blue cap. */
+  .stick { border-radius: 50%; background: radial-gradient(circle at 50% 42%, #05070c 0 52%, #0d1830 70%, #1b3f86 100%); box-shadow: inset 0 calc(1*var(--u)) calc(3*var(--u)) #000, 0 0 0 calc(.35*var(--u)) rgba(120,190,255,.35), 0 calc(1.4*var(--u)) calc(4*var(--u)) rgba(0,0,0,.5) }
+  .cap { position: absolute; inset: 17%; border-radius: 50%; will-change: transform;
+    background: radial-gradient(circle at 50% 50%, #18b4ff 0 38%, #0a62c4 41% 43%, #1fa8ff 46% 60%, #0b5fd0 78%, #0a3f9e 100%);
+    box-shadow: inset 0 calc(1.2*var(--u)) calc(1.6*var(--u)) rgba(255,255,255,.55), inset 0 calc(-1.4*var(--u)) calc(2.4*var(--u)) rgba(0,20,80,.6), 0 calc(1.8*var(--u)) calc(3.4*var(--u)) rgba(0,0,0,.6) }
+  .stick.live .cap { box-shadow: inset 0 calc(1.2*var(--u)) calc(1.6*var(--u)) rgba(255,255,255,.7), 0 0 calc(4*var(--u)) rgba(90,214,250,.8) }
+
+  #middle { left: 50%; top: calc(4*var(--u)); translate: -50%; width: calc(48*var(--u)); display: grid; justify-items: center; gap: calc(2.4*var(--u)) }
+  #middle img { width: calc(15*var(--u)); filter: drop-shadow(0 calc(1*var(--u)) calc(2*var(--u)) rgba(0,0,0,.6)) }
+  #middle .row { display: flex; align-items: center; justify-content: space-between; width: 100% }
+  #middle .row .key { width: calc(15*var(--u)); height: calc(10*var(--u)) }
+  #state { display: flex; align-items: center; gap: calc(1.6*var(--u)); font-size: calc(3.6*var(--u)); color: var(--muted); white-space: nowrap }
+  #state i { width: calc(2*var(--u)); height: calc(2*var(--u)); border-radius: 50%; background: #ffce46 } #state.good i { background: #4ade80 } #state.good { color: #b9f5cd }
+  .glass { background: var(--glass); border: 1px solid var(--line); box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 calc(1.4*var(--u)) calc(4*var(--u)) rgba(0,0,0,.4) }
+  .pill { border-radius: 99px; color: var(--text); font: inherit; font-size: calc(4*var(--u)); padding: calc(2.2*var(--u)) calc(5*var(--u)) }
+
+  /* Sheets over the controller. */
+  .sheet { position: fixed; inset: 0; display: grid; justify-items: center; align-items: safe center; background: rgba(2,7,20,.72); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); padding: 12px 16px; overflow: auto; touch-action: auto; z-index: 2 }
+  .sheet[hidden] { display: none }
+  .card { width: min(560px, 100%); border-radius: 26px; padding: 16px 20px; font-size: 16px; font-weight: 400; color: var(--muted); display: grid; gap: 10px }
+  .card h1 { font-size: 20px; font-weight: 650; color: #fff } .card b { color: var(--text); font-weight: 600 }
+  .card button, .card a { font: 600 16px system-ui, sans-serif; color: #fff; border-radius: 99px; padding: 12px 20px; min-height: 46px; text-align: center; text-decoration: none; border: 1px solid var(--line); background: rgba(190,215,255,.14) }
+  .card .main { background: linear-gradient(#2aa6ff, #0a63d6); border-color: rgba(255,255,255,.35) }
+  .card .row { display: flex; gap: 10px; align-items: center; justify-content: space-between } .card .row > button, .card .row > a { flex: 1 }
+  .choice { flex: 1; max-width: 400px; display: flex; border-radius: 99px; padding: 4px; background: rgba(0,0,0,.35) } .choice button { flex: 1; border: 0; background: none; color: var(--muted) } .choice [aria-pressed=true] { background: rgba(80,150,255,.45); color: #fff }
+  input[type=text] { font: 600 26px ui-monospace, monospace; letter-spacing: .3em; width: 100%; text-align: center; padding: 10px; color: #fff; border-radius: 16px; border: 1px solid var(--line); background: rgba(0,0,0,.35); user-select: text; -webkit-user-select: text }
+  input[type=range] { flex: 1; min-width: 0; accent-color: #2aa6ff; height: 32px } input[type=checkbox] { width: 24px; height: 24px; accent-color: #2aa6ff }
+  .bad { color: #ff9a9a } :focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px }
+  #turn { display: none; z-index: 3; text-align: center } @media (orientation: portrait) { #turn { display: grid } }
+  #hello .card { justify-items: stretch; text-align: center } #hello img { width: 92px; justify-self: center }
+</style>
+
+<svg id="back" viewBox="0 0 800 360" preserveAspectRatio="none" aria-hidden="true">
+  <defs>
+    <linearGradient id="g1" x2=".25" y2="1"><stop stop-color="#1c2f86"/><stop offset=".45" stop-color="#0b1548"/><stop offset="1" stop-color="#050a24"/></linearGradient>
+    <linearGradient id="g2" x2=".2" y2="1"><stop stop-color="#17559b"/><stop offset=".4" stop-color="#0b2c66"/><stop offset="1" stop-color="#05122f"/></linearGradient>
+    <linearGradient id="g3" x2=".2" y2="1"><stop stop-color="#2b3f9e"/><stop offset=".5" stop-color="#101d5c"/><stop offset="1" stop-color="#070d2e"/></linearGradient>
+    <radialGradient id="g4"><stop stop-color="#1670c8" stop-opacity=".5"/><stop offset="1" stop-color="#1670c8" stop-opacity="0"/></radialGradient>
+    <filter id="deep" x="-10%" y="-30%" width="120%" height="160%"><feDropShadow dy="-7" stdDeviation="9" flood-color="#000" flood-opacity=".75"/></filter>
+  </defs>
+  <g filter="url(#deep)" stroke="#8fc4ff" stroke-opacity=".28" stroke-width=".8">
+    <path fill="url(#g1)" d="M-9 128C150 96 250 150 400 96S660 8 809-20V400H-9z"/>
+  </g>
+  <g filter="url(#deep)" stroke="#8fe0ff" stroke-opacity=".32" stroke-width=".8">
+    <path fill="url(#g2)" d="M-9 262C130 210 240 238 390 178S640 104 809 70V400H-9z"/>
+  </g>
+  <g filter="url(#deep)" stroke="#a9b8ff" stroke-opacity=".3" stroke-width=".8">
+    <path fill="url(#g3)" d="M-9 372C170 322 300 330 450 268S690 226 809 214V400H-9z"/>
+  </g>
+  <ellipse cx="400" cy="140" rx="300" ry="170" fill="url(#g4)"/>
+</svg>
+<main id="pad" aria-label="Controller">
+  <button class="key bar left at" style="--x:4;--y:4;--w:33;--h:15" data-k="lt">L2</button>
+  <button class="key bar left at" style="--x:40;--y:4;--w:25;--h:15" data-k="lb">L1</button>
+  <button class="key bar right at" style="--x:4;--y:4;--w:33;--h:15" data-k="rt">R2</button>
+  <button class="key bar right at" style="--x:40;--y:4;--w:25;--h:15" data-k="rb">R1</button>
+
+  <div class="cross left at" style="--x:4;--y:23;--w:43">
+    <button class="key" data-k="up" aria-label="D-pad up"><svg viewBox="0 0 24 24"><path d="M12 5 21 19H3z"/></svg></button>
+    <button class="key" data-k="left" aria-label="D-pad left"><svg viewBox="0 0 24 24"><path d="M5 12 19 3v18z"/></svg></button>
+    <button class="key" data-k="right" aria-label="D-pad right"><svg viewBox="0 0 24 24"><path d="M19 12 5 21V3z"/></svg></button>
+    <button class="key" data-k="down" aria-label="D-pad down"><svg viewBox="0 0 24 24"><path d="M12 19 3 5h18z"/></svg></button>
+  </div>
+  <div class="face right at" style="--x:4;--y:22;--w:46">
+    <button class="key round" data-k="y" aria-label="Triangle"><svg viewBox="0 0 24 24"><path d="M12 4 21.5 20h-19z"/></svg></button>
+    <button class="key round" data-k="x" aria-label="Square"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4z"/></svg></button>
+    <button class="key round" data-k="b" aria-label="Circle"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/></svg></button>
+    <button class="key round" data-k="a" aria-label="Cross"><svg viewBox="0 0 24 24"><path d="m4 4 16 16M20 4 4 20"/></svg></button>
+  </div>
+
+  <div class="stick left at" style="--x:42;--y:54;--w:41" data-s="l" role="img" aria-label="Left stick"><div class="cap"></div></div>
+  <div class="stick right at" style="--x:42;--y:54;--w:41" data-s="r" role="img" aria-label="Right stick"><div class="cap"></div></div>
+  <button class="key small left at" style="--x:6;--y:79;--w:19;--h:15" data-k="l3" aria-label="Press the left stick">L3</button>
+  <button class="key small right at" style="--x:6;--y:79;--w:19;--h:15" data-k="r3" aria-label="Press the right stick">R3</button>
+
+  <div id="middle">
+    <div class="row">
+      <button class="key small" data-k="back">Select</button><img src="/v.png" alt=""><button class="key small" data-k="start">Start</button>
+    </div>
+    <div id="state" role="status"><i></i><span>Not connected</span></div>
+    <button class="glass pill" id="gyro">Gyro: off</button>
+  </div>
+</main>
+
+<div class="sheet" id="hello"><div class="card glass">
+  <img src="/v.png" alt=""><h1>Your phone is the controller</h1>
+  <label id="ask" hidden>Type the code that the PC shows.<br><br><input type="text" id="code" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="Code"></label>
+  <p class="bad" id="problem" role="alert" hidden></p>
+  <button class="main" id="start">Start</button>
+</div></div>
+
+<div class="sheet" id="options" hidden><div class="card glass">
+  <div class="row"><h1>Gyro</h1><div class="choice" role="group" aria-label="Gyro"><button data-g="off">Off</button><button data-g="aim">Aim</button><button data-g="steer">Steer</button></div></div>
+  <p id="about"></p>
+  <div class="row"><span>Strength</span><input type="range" id="strength" min="0.3" max="3" step="0.1" aria-label="Strength"></div>
+  <label class="row" id="onlyrow"><span>Aim only while L2 is held</span><input type="checkbox" id="only"></label>
+  <label class="row"><span>Buzz when a button is pressed</span><input type="checkbox" id="buzz"></label>
+  <div class="row"><button id="centre">Set the middle now</button><button class="main" id="done">Done</button></div>
+</div></div>
+
+<div class="sheet" id="safe" hidden><div class="card glass">
+  <h1>Gyro needs the encrypted page</h1>
+  <p>Browsers give motion data only to encrypted pages. Your PC makes its own certificate, so your phone will show a <b>warning page</b> next.</p>
+  <p>It is your own PC: tap <b>Advanced</b> (or <b>Show details</b>), then <b>Continue</b>. Never do this on a page you do not know.</p>
+  <div class="row"><button id="stay">Not now</button><a class="main" id="go" href="#">Open it</a></div>
+</div></div>
+
+<div class="sheet" id="turn"><div class="card glass"><h1>Turn your phone sideways</h1><p>If it does not follow, switch on auto-rotate.</p></div></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const BITS = { up: 1, down: 2, left: 4, right: 8, start: 16, back: 32, l3: 64, r3: 128, lb: 256, rb: 512, a: 4096, b: 8192, x: 16384, y: 32768 };
+const keep = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)) } catch { } } };
+const set = { gyro: "off", strength: 1, only: false, buzz: true, ...keep.get("vj", {}) };
+const clamp = (v, m = 1) => Math.max(-m, Math.min(m, v));
+
+/* ---- touch: what every finger holds ---- */
+const fingers = new Map();             // finger -> { group, keys } or { stick, ... }
+const sticks = { l: { x: 0, y: 0 }, r: { x: 0, y: 0 } };
+
+function keysAt(group, x, y) {
+  const r = group.getBoundingClientRect(), dx = (x - r.left) / r.width * 2 - 1, dy = (y - r.top) / r.height * 2 - 1;
+  if (Math.hypot(dx, dy) < .2) return [];
+  // Eight directions: between two keys both are held.
+  const part = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) & 7;
+  const [e, s, w, n] = group.classList.contains("cross") ? ["right", "down", "left", "up"] : ["b", "a", "x", "y"];
+  return [[e], [e, s], [s], [s, w], [w], [w, n], [n], [n, e]][part];
+}
+function paint() {
+  const on = new Set([...fingers.values()].flatMap(f => f.keys || []));
+  document.querySelectorAll("[data-k]").forEach(k => k.classList.toggle("on", on.has(k.dataset.k)));
+  for (const el of document.querySelectorAll("[data-s]")) {
+    const s = sticks[el.dataset.s], far = el.clientWidth * .24;
+    el.firstElementChild.style.transform = `translate(${s.x * far}px, ${s.y * far}px)`;
+    el.classList.toggle("live", [...fingers.values()].some(f => f.stick === el));
+  }
+}
+function tap() { if (set.buzz && navigator.vibrate) navigator.vibrate(9) }
+$("pad").addEventListener("pointerdown", e => {
+  const stick = e.target.closest("[data-s]"), group = e.target.closest(".cross, .face"), key = e.target.closest("[data-k]");
+  if (!stick && !group && !key) return;
+  e.preventDefault();
+  // The middle is where the finger lands, so the stick does not jump.
+  if (stick) fingers.set(e.pointerId, { stick, x: e.clientX, y: e.clientY });
+  else { fingers.set(e.pointerId, { group, keys: group ? keysAt(group, e.clientX, e.clientY) : [key.dataset.k] }); tap() }
+  paint(); send();
+});
+addEventListener("pointermove", e => {
+  const f = fingers.get(e.pointerId);
+  if (!f) return;
+  if (f.stick) {
+    const far = f.stick.clientWidth * .34, dx = (e.clientX - f.x) / far, dy = (e.clientY - f.y) / far, n = Math.max(1, Math.hypot(dx, dy));
+    Object.assign(sticks[f.stick.dataset.s], { x: dx / n, y: dy / n });
+  } else if (f.group) {
+    const now = keysAt(f.group, e.clientX, e.clientY);
+    if (now.join() !== f.keys.join()) { if (now.some(k => !f.keys.includes(k))) tap(); f.keys = now }
+  }
+  paint();
+});
+function lift(e) {
+  const f = fingers.get(e.pointerId);
+  if (!f) return;
+  fingers.delete(e.pointerId);
+  if (f.stick) Object.assign(sticks[f.stick.dataset.s], { x: 0, y: 0 });
+  paint(); send();
+}
+addEventListener("pointerup", lift); addEventListener("pointercancel", lift);
+function letGo() { fingers.clear(); for (const s of Object.values(sticks)) s.x = s.y = 0; paint() }
+addEventListener("contextmenu", e => e.preventDefault());
+addEventListener("touchmove", e => { if (!e.target.closest(".sheet")) e.preventDefault() }, { passive: false });
+
+/* ---- gyro ---- */
+const apple = navigator.vendor.startsWith("Apple");   // every iPhone browser; there gravity points the other way
+const motion = { up: null, yaw: 0, pitch: 0, tilt: 0, middle: 0, flat: true, at: 0 };
+function onMotion(e) {
+  const g = e.accelerationIncludingGravity, r = e.rotationRate;
+  if (!g || g.x === null) return;
+  // From the axes of the phone to those of the screen, as it is held now.
+  const turned = ((screen.orientation?.angle ?? window.orientation ?? 0) + 360) % 360;
+  const flip = (x, y) => turned === 90 ? [-y, x] : turned === 180 ? [-x, -y] : turned === 270 ? [y, -x] : [x, y];
+  const sign = apple ? -1 : 1, [gx, gy] = flip(sign * g.x, sign * g.y), gz = sign * g.z;
+  const u = motion.up || [gx, gy, gz], k = .12;
+  motion.up = [u[0] + (gx - u[0]) * k, u[1] + (gy - u[1]) * k, u[2] + (gz - u[2]) * k];
+  const [ux, uy, uz] = motion.up, len = Math.hypot(ux, uy, uz) || 1;
+  if (r && r.alpha !== null) {
+    const [rx, ry] = flip(r.alpha, r.beta);                    // degrees a second
+    motion.yaw = (rx * ux + ry * uy + r.gamma * uz) / len;     // around the line that points up
+    motion.pitch = rx;                                         // around the long side
+  }
+  // Like a steering wheel. Lying flat, there is no such angle.
+  motion.flat = Math.hypot(ux, uy) < len * .25;
+  if (!motion.flat) motion.tilt = Math.atan2(-ux, uy) * 180 / Math.PI;
+  motion.at = performance.now();
+}
+/* Games ignore the first part of a stick's way: small moves start behind it. */
+function past(x, y, from, rest) {
+  const n = Math.hypot(x, y);
+  if (n < rest) return [0, 0];
+  const to = from + (1 - from) * Math.min(1, n);
+  return [x / n * to, y / n * to];
+}
+function gyroSticks(held) {
+  const none = { lx: 0, rx: 0, ry: 0 };
+  if (performance.now() - motion.at > 300) return none;
+  if (set.gyro === "aim" && (!set.only || held.has("lt"))) {
+    const full = 150 / set.strength, [rx, ry] = past(-motion.yaw / full, motion.pitch / full, .2, 1.5 / full);
+    return { ...none, rx, ry };
+  }
+  if (set.gyro === "steer" && !motion.flat) {
+    const off = ((motion.tilt - motion.middle + 540) % 360) - 180;
+    return { ...none, lx: past(off * set.strength / 45, 0, .15, .05)[0] };
+  }
+  return none;
+}
+async function gyroOn() {
+  if (set.gyro === "off") return true;
+  if (!isSecureContext) { $("options").hidden = true; $("safe").hidden = false; return false }
+  if (typeof DeviceMotionEvent !== "undefined" && DeviceMotionEvent.requestPermission) { try { if (await DeviceMotionEvent.requestPermission() !== "granted") return fail("The browser did not allow motion data. Close the page, open it again and allow it.") } catch { return false } }
+  removeEventListener("devicemotion", onMotion); addEventListener("devicemotion", onMotion);
+  setTimeout(() => { if (set.gyro !== "off" && !motion.at) fail("This phone or browser gives no motion data.") }, 1500);
+  return true;
+}
+function fail(text) { set.gyro = "off"; show(); $("about").textContent = text; return false }
+
+/* ---- the link to the PC ---- */
+let socket = null, code = location.hash.slice(1), playing = false, wanted = false, last = "", sentAt = 0, again = 0;
+function status(text, good) { $("state").classList.toggle("good", !!good); $("state").lastElementChild.textContent = text }
+function connect() {
+  clearTimeout(again);
+  if (!wanted || document.hidden || socket) return;
+  const ws = socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/play`);
+  ws.binaryType = "arraybuffer";
+  status("Connecting");
+  ws.onopen = () => ws.send(code);
+  ws.onmessage = ({ data }) => {
+    if (data === "welcome") { playing = true; last = ""; status("Connected", true); return }
+    wanted = false;
+    if (data === "wrong code") hello("That code is not right. Look at the PC again.", true);
+    else if (data === "locked") hello("Too many wrong codes. Wait half a minute, then try again.", true);
+    else if (data === "taken") hello("Another phone or tab plays now. Press Start to use this one.");
+  };
+  ws.onclose = () => { if (socket !== ws) return; socket = null; playing = false; if (wanted) { status("Looking for the PC"); again = setTimeout(connect, 700) } else status("Not connected") };
+}
+function held() { return new Set([...fingers.values()].flatMap(f => f.keys || [])) }
+function send() {
+  if (!playing || socket.readyState !== 1 || socket.bufferedAmount > 200) return;
+  const keys = held(), g = gyroSticks(keys), v = new DataView(new ArrayBuffer(12));
+  const axis = (i, x) => v.setInt16(i, Math.round(clamp(x) * 32767), true);
+  axis(0, sticks.l.x + g.lx); axis(2, -sticks.l.y); axis(4, sticks.r.x + g.rx); axis(6, -sticks.r.y + g.ry);
+  let bits = 0; for (const k of keys) bits |= BITS[k] || 0;
+  v.setUint16(8, bits, true); v.setUint8(10, keys.has("lt") ? 255 : 0); v.setUint8(11, keys.has("rt") ? 255 : 0);
+  const now = performance.now(), text = new Uint8Array(v.buffer).join();
+  if (text === last && now - sentAt < 180) return;
+  last = text; sentAt = now; socket.send(v.buffer);
+}
+(function each() { send(); requestAnimationFrame(each) })();
+let lock = null;
+async function awake() { try { lock = await navigator.wakeLock?.request("screen") } catch { } }
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) { letGo(); send(); const s = socket; socket = null; playing = false; s?.close(); status("Not connected") }
+  else if (wanted) { connect(); awake() }
+});
+addEventListener("blur", () => { letGo(); send() });
+
+/* ---- sheets ---- */
+function hello(problem, ask) {
+  letGo();
+  $("problem").textContent = problem || ""; $("problem").hidden = !problem;
+  $("ask").hidden = !(ask || !code); $("code").value = "";
+  $("hello").hidden = false;
+}
+$("start").onclick = async () => {
+  if (!$("ask").hidden) {
+    code = $("code").value.trim();
+    if (!/^\d{6}$/.test(code)) return hello("The code has six digits.", true);
+    history.replaceState(null, "", "#" + code);
+  }
+  $("hello").hidden = true; wanted = true;
+  connect(); awake();
+  if (!await gyroOn()) { set.gyro = "off"; show() }
+  try { await document.documentElement.requestFullscreen?.({ navigationUI: "hide" }); await screen.orientation?.lock?.("landscape") } catch { }
+};
+$("code").onkeydown = e => { if (e.key === "Enter") $("start").click() };
+const ABOUT = {
+  off: "Choose Aim to look around by moving the phone, or Steer to drive with it like a wheel.",
+  aim: "Turn and tilt the phone: the right stick follows. Hold it still and the view stands still.",
+  steer: "Tilt the phone like a steering wheel: the left stick goes left and right.",
+};
+function show() {
+  $("gyro").textContent = "Gyro: " + set.gyro;
+  document.querySelectorAll("[data-g]").forEach(b => b.setAttribute("aria-pressed", b.dataset.g === set.gyro));
+  $("about").textContent = ABOUT[set.gyro]; $("strength").value = set.strength; $("only").checked = set.only; $("buzz").checked = set.buzz;
+  $("onlyrow").hidden = set.gyro !== "aim"; $("centre").hidden = set.gyro !== "steer";
+  keep.set("vj", set);
+}
+$("gyro").onclick = () => { letGo(); show(); $("options").hidden = false };
+document.querySelectorAll("[data-g]").forEach(b => b.onclick = async () => { set.gyro = b.dataset.g; show(); if (await gyroOn()) motion.middle = motion.tilt; else if (!$("safe").hidden) { set.gyro = "off"; show() } });
+$("strength").oninput = e => { set.strength = +e.target.value; keep.set("vj", set) };
+$("only").onchange = e => { set.only = e.target.checked; keep.set("vj", set) };
+$("buzz").onchange = e => { set.buzz = e.target.checked; keep.set("vj", set); tap() };
+$("centre").onclick = () => { motion.middle = motion.tilt; $("options").hidden = true };
+$("done").onclick = () => { $("options").hidden = true; $("gyro").blur() };
+$("stay").onclick = () => $("safe").hidden = true;
+$("go").onclick = e => { e.preventDefault(); location.href = `https://${location.host}/#${code}` };
+if (!isSecureContext) set.gyro = "off";
+show(); hello("");
+</script>
+</html>

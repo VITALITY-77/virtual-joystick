@@ -5,10 +5,11 @@ use crate::backdrop::{Backdrop, Moment, Pictures};
 use crate::config::{self, Binding, Config, Control, Loaded};
 use crate::engine::{Engine, Link, Msg, Screen, Status};
 use crate::glass::{beam, Glass};
-use crate::{keys, padview};
+use crate::{keys, padview, phone};
 use eframe::egui::{
     self, pos2, vec2, Align, Color32, CornerRadius, FontFamily, FontId, Frame, Layout, Margin, Rect, RichText, Role, Sense, Stroke, Ui, Vec2, WidgetInfo,
 };
+use std::net::IpAddr;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -56,6 +57,7 @@ enum Tab {
     Controller,
     Keyboard,
     Routines,
+    Phone,
     Settings,
 }
 
@@ -79,6 +81,10 @@ pub struct App {
     save_failed: Option<Instant>,
     can_save: bool,
     art: Option<padview::Art>,
+    /// The picture that the phone's camera reads, and the address in it.
+    qr: Option<(String, egui::TextureHandle)>,
+    /// This PC's address, and when it was looked up: it changes with the network.
+    address: Option<(Instant, Option<IpAddr>)>,
     backdrop: Option<Backdrop>,
     /// The backdrop's pictures, once there are any.
     pictures: Option<Pictures>,
@@ -307,7 +313,7 @@ fn stopped_message(ctx: &egui::Context, screen: Rect, since: f32, motion: bool) 
     p.circle_filled(dot, 13.0, BAD.gamma_multiply(0.25 * ink));
     p.rect_filled(Rect::from_center_size(dot, Vec2::splat(9.0)), 2.0, BAD.gamma_multiply(ink));
     p.text(pos2(rect.left() + 52.0, rect.center().y - 9.0), egui::Align2::LEFT_CENTER, "Everything stopped", FontId::new(15.0, heavy()), Color32::WHITE.gamma_multiply(ink));
-    p.text(pos2(rect.left() + 52.0, rect.center().y + 10.0), egui::Align2::LEFT_CENTER, "All buttons released. Keyboard mapping and routines are off.", FontId::proportional(12.5), MUTED.gamma_multiply(ink));
+    p.text(pos2(rect.left() + 52.0, rect.center().y + 10.0), egui::Align2::LEFT_CENTER, "All buttons released. Mapping, routines and phone link are off.", FontId::proportional(12.5), MUTED.gamma_multiply(ink));
 }
 
 fn control_combo(ui: &mut Ui, salt: (&str, usize), control: &mut Control) -> bool {
@@ -453,6 +459,8 @@ impl App {
             save_failed: None,
             can_save: true,
             art: None,
+            qr: None,
+            address: None,
             backdrop: None,
             pictures: None,
             plain: None,
@@ -601,8 +609,11 @@ impl App {
             if pill_button(ui, look, RichText::new(label), GLASS).clicked() {
                 self.engine.send(msg);
             }
+            if st.phone.as_ref().is_some_and(|p| p.playing) {
+                pill(ui, look, CYAN, "Phone");
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let tip = format!("Release every button and turn off keyboard mapping and routines. {} does the same from any window.", self.cfg.stop_hotkey);
+                let tip = format!("Release every button and turn off keyboard mapping, routines and the phone link. {} does the same from any window.", self.cfg.stop_hotkey);
                 let text = RichText::new(format!("Stop  {}", self.cfg.stop_hotkey)).family(heavy()).color(Color32::WHITE);
                 if pill_button(ui, look, text, GLASS_STOP).on_hover_text(tip).clicked() {
                     self.engine.send(Msg::Stop);
@@ -743,15 +754,16 @@ impl App {
 
     fn footer(&mut self, ui: &mut Ui, look: &Look) {
         let bar = footer_bar(look.screen);
-        let tabs = [
-            (Tab::Controller, Control::A, CROSS, "Controller"),
-            (Tab::Keyboard, Control::X, SQUARE, "Keyboard"),
-            (Tab::Routines, Control::Y, TRIANGLE, "Routines"),
-            (Tab::Settings, Control::B, CIRCLE, "Settings"),
+        let tabs: [(Tab, Option<Control>, Color32, &str); TABS] = [
+            (Tab::Controller, Some(Control::A), CROSS, "Controller"),
+            (Tab::Keyboard, Some(Control::X), SQUARE, "Keyboard"),
+            (Tab::Routines, Some(Control::Y), TRIANGLE, "Routines"),
+            (Tab::Phone, None, CYAN, "Phone"),
+            (Tab::Settings, Some(Control::B), CIRCLE, "Settings"),
         ];
         let now = tabs.iter().position(|t| t.0 == self.tab).unwrap_or(0);
         let mut go = None;
-        for (x, label, to) in [(bar.left() + 32.0, "L1", (now + 3) % 4), (bar.right() - 32.0, "R1", (now + 1) % 4)] {
+        for (x, label, to) in [(bar.left() + 32.0, "L1", (now + TABS - 1) % TABS), (bar.right() - 32.0, "R1", (now + 1) % TABS)] {
             let chip = Rect::from_center_size(pos2(x, bar.center().y), vec2(48.0, 28.0));
             let resp = ui.interact(chip, ui.scope_id().with(label), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
             resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, if label == "L1" { "Previous page" } else { "Next page" }));
@@ -761,7 +773,7 @@ impl App {
                 go = Some(to);
             }
         }
-        let cell = |i: f32| Rect::from_center_size(pos2(bar.center().x + (i - 1.5) * TAB_WIDTH, bar.center().y), vec2(TAB_WIDTH - 4.0, bar.height() - 8.0));
+        let cell = |i: f32| Rect::from_center_size(pos2(bar.center().x + (i - (TABS - 1) as f32 / 2.0) * TAB_WIDTH, bar.center().y), vec2(TAB_WIDTH - 4.0, bar.height() - 8.0));
         // The selection flows to a new tab: one end moves faster than the other, then both rest.
         let [fast, slow] = [0.14_f32, 0.26].map(|secs| ui.ctx().animate_value_with_time(ui.scope_id().with(secs.to_bits()), now as f32, secs));
         let chosen = cell(fast).union(cell(slow));
@@ -779,7 +791,14 @@ impl App {
             let bright = i == now || resp.hovered();
             let text = p.layout_no_wrap((*label).into(), FontId::new(14.0, heavy()), if bright { Color32::WHITE } else { MUTED });
             let left = cell.center().x - (text.size().x + 22.0) / 2.0;
-            symbol(p, *icon, pos2(left + 6.0, cell.center().y), *color);
+            let at = pos2(left + 6.0, cell.center().y);
+            match icon {
+                Some(icon) => symbol(p, *icon, at, *color),
+                None => {
+                    p.rect_stroke(Rect::from_center_size(at, vec2(9.0, 15.0)), 2.5, Stroke::new(1.8, *color), egui::StrokeKind::Middle);
+                    p.circle_filled(at + vec2(0.0, 4.2), 1.1, *color);
+                }
+            }
             p.galley(pos2(left + 22.0, cell.center().y - text.size().y / 2.0), text, TEXT);
             if resp.clicked() {
                 go = Some(i);
@@ -958,6 +977,74 @@ impl App {
         }
     }
 
+    fn phone_tab(&mut self, ui: &mut Ui, st: &Status, look: &Look) {
+        let text = "Your phone becomes the controller: touch sticks, buttons and gyro. There is nothing to install, and nothing goes through the internet.";
+        if mode_card(ui, look, st.phone.is_some(), "Phone link", text) {
+            self.engine.send(Msg::SetPhone(st.phone.is_none()));
+        }
+        if let Some(e) = &st.phone_error {
+            ui.colored_label(WARN, format!("The phone link did not open: {e}."));
+        }
+        ui.add_space(4.0);
+        if let Some(link) = &st.phone {
+            let looked = self.address.filter(|(at, _)| at.elapsed() < Duration::from_secs(2));
+            let (_, own) = *self.address.insert(looked.unwrap_or_else(|| (Instant::now(), phone::address())));
+            ui.ctx().request_repaint_after(Duration::from_secs(2)); // the network may change
+            card(ui, look, |ui| {
+                let Some(own) = own else {
+                    ui.label(title("This PC is in no network").color(WARN));
+                    ui.label("Connect it to the same Wi-Fi as your phone, or to the hotspot of your phone.");
+                    return;
+                };
+                let address = format!("http://{own}:{}", link.port);
+                ui.horizontal(|ui| {
+                    let full = format!("{address}/#{}", link.code);
+                    if self.qr.as_ref().is_none_or(|(text, _)| *text != full) {
+                        self.qr = qr_picture(ui.ctx(), &full).map(|picture| (full, picture));
+                    }
+                    if let Some((_, picture)) = &self.qr {
+                        let (place, resp) = ui.allocate_exact_size(Vec2::splat(QR_SIZE), Sense::hover());
+                        resp.widget_info(|| WidgetInfo::labeled(Role::Image, true, "Code for the camera of the phone"));
+                        ui.painter().rect_filled(place, 16.0, Color32::WHITE);
+                        let whole = Rect::from_min_max(egui::Pos2::ZERO, pos2(1.0, 1.0));
+                        ui.painter().image(picture.id(), place.shrink(6.0), whole, Color32::WHITE);
+                    }
+                    ui.add_space(12.0);
+                    ui.vertical(|ui| {
+                        let (color, text) = if link.playing { (GOOD, "A phone is connected") } else { (WARN, "Waiting for a phone") };
+                        ui.label(title(text).color(color));
+                        for step in [
+                            "1.  Use the same Wi-Fi on both, or connect this PC to the hotspot of your phone.",
+                            "2.  Point the camera of your phone at the code and open the link.",
+                            "3.  Hold the phone sideways and tap Start.",
+                        ] {
+                            ui.label(step);
+                        }
+                        ui.add_space(4.0);
+                        ui.label(caption("Without a camera, type this into the browser of the phone:"));
+                        ui.horizontal(|ui| {
+                            for (what, text) in [("Address", &address), ("Code", &link.code)] {
+                                ui.label(caption(what));
+                                ui.add(egui::Label::new(RichText::new(text).family(heavy()).size(16.0).color(Color32::WHITE)).selectable(true));
+                                ui.add_space(8.0);
+                            }
+                        });
+                    });
+                });
+            });
+            ui.add_space(4.0);
+        }
+        card(ui, look, |ui| {
+            ui.label(title("If the phone cannot open the page"));
+            ui.label(caption("Windows asks once whether this app may use the network: choose Allow. If it does not ask any more, open the settings and tick Virtual Joystick, with both Private and Public."));
+            ui.label(caption("Gyro needs an encrypted page. The phone warns about it, as this PC makes the certificate itself: tap Advanced, then Continue."));
+            if ui.button("Open the firewall settings").clicked() {
+                let system = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+                let _ = std::process::Command::new(format!("{system}\\System32\\control.exe")).args(["/name", "Microsoft.WindowsFirewall", "/page", "pageConfigureApps"]).spawn();
+            }
+        });
+    }
+
     fn settings_tab(&mut self, ui: &mut Ui, ctx: &egui::Context, look: &Look) {
         ui.columns(2, |cols| {
             let ui = &mut cols[0];
@@ -1036,11 +1123,28 @@ impl App {
     }
 }
 
-const TAB_WIDTH: f32 = 146.0;
+const TABS: usize = 5;
+const TAB_WIDTH: f32 = 134.0;
+
+const QR_SIZE: f32 = 196.0;
+
+/// `text` as black and white squares, with the empty border that cameras need.
+fn qr_picture(ctx: &egui::Context, text: &str) -> Option<egui::TextureHandle> {
+    let code = qrcode::QrCode::new(text).ok()?;
+    let (border, inner) = (2, code.width());
+    let size = inner + 2 * border;
+    let mut picture = egui::ColorImage::filled([size, size], Color32::WHITE);
+    for (i, square) in code.to_colors().into_iter().enumerate() {
+        if square == qrcode::Color::Dark {
+            picture.pixels[(i / inner + border) * size + i % inner + border] = Color32::BLACK;
+        }
+    }
+    Some(ctx.load_texture("qr", picture, egui::TextureOptions::NEAREST))
+}
 
 /// The floating tab bar at the bottom of the window.
 fn footer_bar(screen: Rect) -> Rect {
-    Rect::from_center_size(pos2(screen.center().x, screen.bottom() - 27.0), vec2(4.0 * TAB_WIDTH + 124.0, 40.0))
+    Rect::from_center_size(pos2(screen.center().x, screen.bottom() - 27.0), vec2(TABS as f32 * TAB_WIDTH + 124.0, 40.0))
 }
 
 /// The PlayStation shape or D-pad arrow for a control.
@@ -1194,6 +1298,7 @@ impl App {
                 match self.tab {
                     Tab::Keyboard => self.keyboard_tab(ui, st, look),
                     Tab::Routines => self.routines_tab(ui, st, look),
+                    Tab::Phone => self.phone_tab(ui, st, look),
                     _ => {
                         let log_h = 124.0;
                         egui::ScrollArea::vertical().id_salt("settings").max_height(ui.available_height() - log_h).auto_shrink([false, true]).show(ui, |ui| self.settings_tab(ui, &ctx, look));
@@ -1321,6 +1426,28 @@ mod tests {
         assert!(rx.try_iter().any(|m| matches!(m, Msg::SetAutomation(true))));
         r.click("Stop  F10");
         assert!(rx.try_iter().any(|m| matches!(m, Msg::Stop)));
+    }
+
+    #[test]
+    fn the_phone_page_shows_how_to_get_in() {
+        use crate::engine::PhoneLink;
+        let mut r = Rig::new(Tab::Controller);
+        let (engine, rx) = Engine::stub_with_rx();
+        r.app.engine = engine;
+        r.click("Phone");
+        assert!(r.app.tab == Tab::Phone);
+        r.app.address = Some((Instant::now(), Some([192, 168, 1, 5].into())));
+        let mut texts = |playing| {
+            let phone = Some(PhoneLink { port: 4680, code: "123456".into(), playing });
+            r.frame_with(&Status { phone, ..Status::default() }, vec![]).into_iter().map(|(t, _)| t).collect::<Vec<_>>()
+        };
+        let waiting = texts(false);
+        for want in ["http://192.168.1.5:4680", "123456", "Waiting for a phone"] {
+            assert!(waiting.iter().any(|t| t == want), "no '{want}' in {waiting:?}");
+        }
+        assert!(texts(true).iter().any(|t| t == "A phone is connected"));
+        assert_eq!(r.app.qr.as_ref().map(|q| q.0.as_str()), Some("http://192.168.1.5:4680/#123456"));
+        assert!(rx.try_iter().all(|m| !matches!(m, Msg::SetPhone(_))), "only the switch opens the link");
     }
 
     #[test]

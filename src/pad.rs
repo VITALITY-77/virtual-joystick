@@ -28,6 +28,8 @@ pub const BTN_A: u16 = 0x1000;
 pub const BTN_B: u16 = 0x2000;
 pub const BTN_X: u16 = 0x4000;
 pub const BTN_Y: u16 = 0x8000;
+/// All of the above; the others mean nothing.
+pub const ALL_BUTTONS: u16 = 0xf3ff;
 
 /// One full controller report. Stick Y is positive when pushed up.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

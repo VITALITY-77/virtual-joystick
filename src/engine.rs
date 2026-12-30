@@ -3,7 +3,7 @@
 //! It blocks on a channel and wakes for a message (key, UI change, the hook's
 //! twice-a-second resync), the next automation deadline, a look at whether the
 //! controller is still there, or the next try to plug one in. The final report is
-//! the union of the on-screen pad, mapped keys and automation, so disabling a
+//! the union of the on-screen pad, a phone, mapped keys and automation, so disabling a
 //! source releases whatever it held. Disconnect and exit send a neutral report
 //! and unplug the pad; stop releases everything but leaves it plugged in.
 
@@ -11,9 +11,11 @@ use crate::config::{Config, Control};
 use crate::hook::Hook;
 use crate::keys;
 use crate::pad::{self, ConnectError, Controller, Output, Plug};
+use crate::phone::{self, Report};
 use rand::Rng;
 use std::collections::VecDeque;
 use std::cell::Cell;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -29,6 +31,9 @@ const RETRY_MIN: Duration = Duration::from_secs(1);
 const RETRY_MAX: Duration = Duration::from_secs(30);
 /// How often to look whether an idle controller is still there.
 const CHECK_EVERY: Duration = Duration::from_secs(5);
+/// A stick that moves changes the report all the time. The window need not show each one: it may
+/// lie behind a game.
+const SHOW_WITHIN: Duration = Duration::from_millis(50);
 
 /// Pad state set by the on-screen controller. Stick Y is positive when up.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -48,6 +53,10 @@ pub enum Msg {
     SetConfig(Box<Config>),
     SetKeyboard(bool),
     SetAutomation(bool),
+    /// Opens or closes the phone link.
+    SetPhone(bool),
+    /// From the phone link with that number: an old one may still have something in the queue.
+    Phone(u32, Report),
     /// The next key press is reported back as `Status::captured` instead of being
     /// used. The stop key still stops; it is reported as Esc, which cancels.
     Capture(bool),
@@ -73,12 +82,25 @@ pub struct Status {
     pub user_index: Option<u32>,
     pub keyboard_on: bool,
     pub automation_on: bool,
+    /// The phone link, while it is open.
+    pub phone: Option<PhoneLink>,
+    /// Why it could not be opened.
+    pub phone_error: Option<String>,
     /// When each timed action presses next; None while it is off or being held.
     pub next: Vec<Option<Instant>>,
     pub hook_failed: bool,
     pub output: Output,
     pub captured: Option<u32>,
     pub log: VecDeque<String>,
+}
+
+/// How a phone gets in.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PhoneLink {
+    pub port: u16,
+    pub code: String,
+    /// A phone plays now.
+    pub playing: bool,
 }
 
 /// What the window says about the controller.
@@ -120,7 +142,7 @@ impl Engine {
         let handle = thread::Builder::new()
             .name("engine".into())
             .spawn(move || {
-                Core::new(config, shared, ctx, pad::driver()).run(rx, hook_tx);
+                Core::new(config, shared, ctx, pad::driver(), hook_tx).run(rx);
                 let _ = done_tx.send(());
             })
             .ok();
@@ -174,6 +196,12 @@ struct Core {
     hotkeys: [Option<u32>; 3], // keyboard, automation, stop
     pressed: [bool; 256],
     screen: Screen,
+    /// The link to a phone, its number, and what the phone holds.
+    link: Option<phone::Link>,
+    link_count: u32,
+    phone: Screen,
+    /// Where the link listens.
+    link_at: IpAddr,
     keyboard_on: bool,
     automation_on: bool,
     auto: Vec<AutoRt>,
@@ -194,6 +222,8 @@ struct Core {
     touched: Cell<bool>,
     status: Arc<Mutex<Status>>,
     ctx: eframe::egui::Context,
+    /// To ourselves, for the keyboard listener and the phone link.
+    tx: Sender<Msg>,
 }
 
 fn clock() -> String {
@@ -280,13 +310,17 @@ fn delay(a: &crate::config::AutoAction) -> Duration {
 }
 
 impl Core {
-    fn new(cfg: Config, status: Arc<Mutex<Status>>, ctx: eframe::egui::Context, plug: Plug) -> Self {
+    fn new(cfg: Config, status: Arc<Mutex<Status>>, ctx: eframe::egui::Context, plug: Plug, tx: Sender<Msg>) -> Self {
         let mut core = Self {
             cfg: Config::default(),
             bindings: Vec::new(),
             hotkeys: [None; 3],
             pressed: [false; 256],
             screen: Screen::default(),
+            link: None,
+            link_count: 0,
+            phone: Screen::default(),
+            link_at: Ipv4Addr::UNSPECIFIED.into(),
             keyboard_on: cfg.keyboard_on_at_start,
             automation_on: cfg.automation_on_at_start,
             auto: Vec::new(),
@@ -303,6 +337,7 @@ impl Core {
             touched: Cell::new(true),
             status,
             ctx,
+            tx,
         };
         core.apply_config(cfg);
         core
@@ -368,8 +403,8 @@ impl Core {
         f(&mut self.status.lock().unwrap_or_else(|e| e.into_inner()));
     }
 
-    fn run(mut self, rx: Receiver<Msg>, hook_tx: Sender<Msg>) {
-        let _hook = match Hook::start(hook_tx) {
+    fn run(mut self, rx: Receiver<Msg>) {
+        let _hook = match Hook::start(self.tx.clone()) {
             Ok(h) => Some(h),
             Err(e) => {
                 self.keyboard_on = false;
@@ -425,6 +460,8 @@ impl Core {
             Msg::SetConfig(cfg) => self.apply_config(*cfg),
             Msg::SetKeyboard(on) => self.set_keyboard(on),
             Msg::SetAutomation(on) => self.set_automation(on),
+            Msg::SetPhone(on) => self.set_phone(on),
+            Msg::Phone(link, report) => self.on_phone(link, report),
             Msg::Capture(on) => self.capture = on,
             Msg::Stop => self.stop(),
             Msg::Connect => self.connect(),
@@ -494,13 +531,57 @@ impl Core {
         }
     }
 
+    fn set_phone(&mut self, on: bool) {
+        if self.link.is_some() == on {
+            return;
+        }
+        self.phone = Screen::default();
+        self.link = None;
+        let mut error = None;
+        if on {
+            self.link_count += 1;
+            let (tx, number) = (self.tx.clone(), self.link_count);
+            match phone::Link::start(self.link_at, move |report| _ = tx.send(Msg::Phone(number, report))) {
+                Ok(link) => self.link = Some(link),
+                Err(e) => error = Some(e),
+            }
+        }
+        match &error {
+            Some(e) => self.log("ERROR", format!("The phone link did not open: {e}")),
+            None => self.log("INFO", if on { "Phone link on" } else { "Phone link off" }),
+        }
+        let open = self.link.as_ref().map(|l| PhoneLink { port: l.port(), code: l.code().into(), playing: false });
+        self.edit(|s| {
+            s.phone = open;
+            s.phone_error = error;
+        });
+    }
+
+    fn on_phone(&mut self, link: u32, report: Report) {
+        if self.link.is_none() || link != self.link_count {
+            return;
+        }
+        self.phone = if let Report::Held(held) = report { held } else { Screen::default() };
+        if matches!(report, Report::Held(_)) {
+            return;
+        }
+        let playing = report == Report::Joined;
+        self.edit(|s| {
+            if let Some(phone) = &mut s.phone {
+                phone.playing = playing;
+            }
+        });
+        self.log("INFO", if playing { "A phone is connected" } else { "The phone is gone" });
+    }
+
     fn stop(&mut self) {
         self.keyboard_on = false;
         self.automation_on = false;
+        self.set_phone(false);
         self.screen = Screen::default();
         self.schedule_all(Instant::now());
         self.edit(|s| s.stopped = Some(Instant::now()));
-        self.log("INFO", "Everything stopped: keyboard mapping and routines off, controller released");
+        self.log("INFO", "Everything stopped: mapping, routines and phone link off, controller released");
     }
 
     fn tick(&mut self, now: Instant) {
@@ -523,6 +604,7 @@ impl Core {
     fn compute(&self) -> Output {
         let mut acc = Accum::default();
         acc.add_screen(&self.screen);
+        acc.add_screen(&self.phone);
         if self.keyboard_on {
             for (vk, control) in &self.bindings {
                 if self.pressed[*vk as usize] {
@@ -667,7 +749,8 @@ impl Core {
             retrying: self.next_try.is_some(),
         };
         // Skip the lock and the repaint for unrelated keystrokes in other apps.
-        if self.touched.get() || self.published != Some(state) {
+        let touched = self.touched.get();
+        if touched || self.published != Some(state) {
             self.published = Some(state);
             self.edit(|s| {
                 s.output = state.output;
@@ -677,7 +760,7 @@ impl Core {
                 s.next = self.auto.iter().map(|rt| rt.next).collect();
             });
             self.touched.set(false);
-            self.ctx.request_repaint();
+            self.ctx.request_repaint_after(if touched { Duration::ZERO } else { SHOW_WITHIN });
         }
     }
 }
@@ -736,7 +819,42 @@ mod tests {
     }
 
     fn core_with(cfg: Config) -> Core {
-        Core::new(cfg, Arc::default(), eframe::egui::Context::default(), Box::new(|_| Err(ConnectError::DriverMissing)))
+        Core::new(cfg, Arc::default(), eframe::egui::Context::default(), Box::new(|_| Err(ConnectError::DriverMissing)), mpsc::channel().0)
+    }
+
+    #[test]
+    fn stop_closes_the_phone_link_and_lets_go_of_what_it_held() {
+        let mut c = core_with(Config::default());
+        c.link_at = Ipv4Addr::LOCALHOST.into();
+        c.handle(Msg::SetPhone(true));
+        let link = c.status.lock().unwrap().phone.clone().expect("the link is open");
+        assert!(link.code.len() == 6 && !link.playing);
+        let held = Report::Held(Screen { rx: 1.0, buttons: pad::BTN_A, ..Screen::default() });
+        c.handle(Msg::Phone(c.link_count, Report::Joined));
+        c.handle(Msg::Phone(c.link_count, held));
+        assert!(c.status.lock().unwrap().phone.as_ref().unwrap().playing);
+        assert_eq!((c.compute().rx, c.compute().buttons), (32767, pad::BTN_A));
+
+        c.handle(Msg::Stop);
+        assert_eq!(c.compute(), Output::default());
+        assert!(c.link.is_none() && c.status.lock().unwrap().phone.is_none());
+        // Something of the old link may still be in the queue, also after a new one opened.
+        let old = c.link_count;
+        c.handle(Msg::Phone(old, held));
+        c.handle(Msg::SetPhone(true));
+        c.handle(Msg::Phone(old, held));
+        assert_eq!(c.compute(), Output::default());
+    }
+
+    #[test]
+    fn a_phone_that_leaves_lets_go() {
+        let mut c = core_with(Config::default());
+        c.link_at = Ipv4Addr::LOCALHOST.into();
+        c.handle(Msg::SetPhone(true));
+        c.handle(Msg::Phone(1, Report::Held(Screen { ly: 1.0, ..Screen::default() })));
+        assert_eq!(c.compute().ly, 32767);
+        c.handle(Msg::Phone(1, Report::Left));
+        assert_eq!(c.compute(), Output::default());
     }
 
     #[test]
@@ -917,7 +1035,7 @@ mod tests {
                     }
                 }
             });
-            let mut c = Core::new(cfg, Arc::default(), eframe::egui::Context::default(), plug);
+            let mut c = Core::new(cfg, Arc::default(), eframe::egui::Context::default(), plug, mpsc::channel().0);
             c.step(Instant::now());
             c
         }
