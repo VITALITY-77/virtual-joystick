@@ -5,7 +5,7 @@
 # Virtual Joystick
 
 **A game controller for Windows that you don't need to own.**
-Your PC sees a real Xbox 360 or PS4 controller. You move it with your mouse, your keyboard, or a timer.
+Your PC sees a normal Xbox 360 or PS4 controller. You move it with your mouse, your keyboard, or a timer.
 
 [**Download for Windows**](https://github.com/VITALITY-77/virtual-joystick/releases/latest) ·
 [Install](#install) · [How it works](#how-it-works) · [Routines](#routines-press-buttons-on-a-timer) · [Alt-tab](#does-it-work-while-i-am-alt-tabbed) · [Settings](#settings) · [Help](#something-not-working) · [3D model](#the-3d-controller)
@@ -130,7 +130,7 @@ A game may still log you out for being away, and servers have their own rules ab
 Settings are saved by themselves in `virtual-joystick.toml`, next to the exe. Files from older versions keep working.
 
 The moving background follows Windows: switch off **Settings > Accessibility > Visual effects > Animation effects**
-and it stands still. It also stands still whenever another window is in front, so it takes nothing from your game.
+and it stands still. It also stands still whenever another window is in front, so your game does not lose speed to it.
 
 ## Something not working?
 
@@ -141,7 +141,7 @@ and it stands still. It also stands still whenever another window is in front, s
 | **Not connected** | You pressed **Disconnect**. Press **Connect**. |
 | **Opening the app again shows the same window** | That is on purpose: a second copy would plug in a second controller. |
 | **The game stops listening when I alt-tab** | Choose **PS4** in Settings. More in [Does it work while I am alt-tabbed?](#does-it-work-while-i-am-alt-tabbed) |
-| **F8, F9 or F10 do nothing** | On many laptops these keys change the sound or the light. Hold `Fn` as well, or pick other keys in Settings. |
+| **F8, F9 or F10 do nothing** | On many laptops these keys change the sound or the light. Hold `Fn` as well, or pick other keys in Settings. Up to version 1.1 they also failed while the app's own window was in front; 1.2 fixes that. |
 | **Keys and hotkeys do nothing in one game** | That game runs as administrator, and Windows hides its keys from other apps. Run Virtual Joystick as administrator too. The Stop button on screen always works. |
 | **My settings are gone** | If the settings file is damaged, the app keeps it as `virtual-joystick.toml.bad` and starts with defaults. |
 

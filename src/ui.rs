@@ -283,7 +283,8 @@ fn stopped_message(ctx: &egui::Context, screen: Rect, since: f32, motion: bool) 
     if since >= STOPPED_SECS {
         return;
     }
-    ctx.request_repaint_after(Duration::from_millis(if motion { 0 } else { 250 }));
+    let in_front = ctx.input(|i| i.focused);
+    ctx.request_repaint_after(Duration::from_millis(if !motion { 250 } else if in_front { 0 } else { 50 }));
     // A spring that passes its goal once and comes to rest.
     let spring = |t: f32| 1.0 - (-9.0 * t).exp() * ((11.0 * t).cos() + 0.8 * (11.0 * t).sin());
     let open = if motion { spring(since).min(spring((STOPPED_SECS - since) * 1.5)).max(0.0) } else { 1.0 };
@@ -350,6 +351,13 @@ fn read_secs(text: &str) -> Option<f64> {
 fn countdown(at: Instant) -> String {
     let left = at.saturating_duration_since(Instant::now()).as_secs_f64().ceil() as u64;
     format!("{}:{:02}", left / 60, left % 60)
+}
+
+/// The wait until one of these countdowns shows another second: to draw them more often would
+/// take time from the game in front. Never less than a quarter of a second.
+fn next_second(left: impl Iterator<Item = Duration>) -> Option<Duration> {
+    // A bit late rather than early, or the old second would still be there.
+    left.map(|left| Duration::from_nanos(left.subsec_nanos().into()) + Duration::from_millis(5)).min().map(|wait| wait.max(Duration::from_millis(250)))
 }
 
 /// The share of the wait before a press that is still left.
@@ -1060,8 +1068,9 @@ impl eframe::App for App {
         let st = self.engine.snapshot();
         self.save_if_idle(&ctx);
         self.capture_key(&ctx, st.captured);
-        if st.automation_on {
-            ctx.request_repaint_after(Duration::from_millis(250)); // the countdowns
+        let now = Instant::now();
+        if let Some(wait) = next_second(st.next.iter().flatten().map(|at| at.saturating_duration_since(now))) {
+            ctx.request_repaint_after(wait);
         }
         self.keep_moving(&ctx);
         self.draw(ui, &st);
@@ -1198,6 +1207,15 @@ mod tests {
             self.frame(vec![button(true)]);
             self.frame(vec![button(false)]);
         }
+    }
+
+    #[test]
+    fn countdowns_are_drawn_when_their_second_changes_and_not_more_often() {
+        let wait = |left: &[u64]| next_second(left.iter().map(|&ms| Duration::from_millis(ms))).map(|d| d.as_millis());
+        assert_eq!(wait(&[]), None);
+        assert_eq!(wait(&[161_500]), Some(505));
+        assert_eq!(wait(&[2_900, 47_400]), Some(405));
+        assert_eq!(wait(&[3_010, 3_020, 3_900]), Some(250));
     }
 
     #[test]
