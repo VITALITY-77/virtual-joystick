@@ -127,8 +127,9 @@ class Studio:
             "sampler": {"type": "multijitter", "sample_count": samples, "seed": seed},
         }
 
-    def picture(self, width, height, samples, names=None, yaw=0.0, pitch=TILT, view=SIZE, aim=(0.0, 0.0), lift=0.0, seed=0):
-        """An array of (red, green, blue, cover), light not yet turned into screen colours."""
+    def picture(self, width, height, samples, names=None, yaw=0.0, pitch=TILT, view=SIZE, aim=(0.0, 0.0), lift=0.0, seed=0, dim={}):
+        """An array of (red, green, blue, cover), light not yet turned into screen colours.
+        `dim` turns lamps down: number of the lamp, share of its power that is left."""
         shapes = {n: {"type": "ply", "filename": self.mesh(n)} for n in names or self.parts}
         # Square pixels: the noise of neighbours must not be mixed before it is cleaned away.
         film = {"pixel_format": "rgb", "filter": {"type": "box"}}
@@ -149,7 +150,7 @@ class Studio:
             "integrator": {"type": "aov", "aovs": "colour:albedo,normal:sh_normal", "light": {"type": "path", "max_depth": 7}},
             "camera": camera,
             "air": {"type": "constant", "radiance": {"type": "rgb", "value": AIR}},
-            **{f"lamp{i}": self.lamp(yaw, *lamp) for i, lamp in enumerate(LAMPS)},
+            **{f"lamp{i}": self.lamp(yaw, at, size, power * dim.get(i, 1.0)) for i, (at, size, power) in enumerate(LAMPS)},
             **shapes,
         }
         out = np.array(self.mi.render(self.mi.load_dict(scene)))
@@ -244,6 +245,16 @@ TURN = 480  # pictures for one turn, at 60 a second
 PAGE = (720, 600)
 
 
+def calm(yaw):
+    """The flat back mirrors a whole side lamp for a moment, a hard white flash in a film.
+    That lamp goes down to a glint while it does."""
+    dim = {}
+    for lamp, flash in ((2, 153.4), (1, 206.6)):
+        x = min(max((abs(yaw - flash) - 4) / 13, 0), 1)
+        dim[lamp] = 0.1 + 0.9 * x * x * (3 - 2 * x)
+    return dim
+
+
 def spin(folder, part=0, of=1):
     """Leaves out pictures that are there already, so it can be stopped, and shared by several runs."""
     studio, folder = Studio(), Path(folder)
@@ -255,7 +266,8 @@ def spin(folder, part=0, of=1):
         file = folder / f"{i:03}.png"
         if not file.exists():
             turn = 2 * math.pi * i / TURN
-            light = studio.picture(w, h, 12, yaw=math.degrees(turn), pitch=TILT + 5 * math.sin(turn), view=np.array([1.0, h / w]) * 735, lift=0.02, seed=i)
+            yaw = math.degrees(turn)
+            light = studio.picture(w, h, 12, yaw=yaw, pitch=TILT + 5 * math.sin(turn), view=np.array([1.0, h / w]) * 735, lift=0.02, seed=i, dim=calm(yaw))
             develop(light[top : top + PAGE[1]]).save(file)
 
 
@@ -281,7 +293,7 @@ def join(folder):
     # 60 a second; the format counts in whole milliseconds.
     times = [(17, 17, 16)[i % 3] for i in range(len(frames))]
     out = HERE.parent / "docs" / "controller-3d.webp"
-    frames[0].save(out, save_all=True, append_images=frames[1:], duration=times, loop=0, quality=72, method=4)
+    frames[0].save(out, save_all=True, append_images=frames[1:], duration=times, loop=0, quality=78, method=4)
     print(len(frames), "pictures,", out.stat().st_size, "bytes")
 
 
