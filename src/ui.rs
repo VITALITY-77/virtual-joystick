@@ -863,7 +863,7 @@ impl App {
             });
             let ui = &mut cols[1];
             card(ui, look, |ui| {
-                ui.label(title("Window"));
+                ui.label(title("Window and startup"));
                 let mut changed = false;
                 if toggle(ui, &mut self.cfg.always_on_top, "Keep this window on top").changed() {
                     let level = if self.cfg.always_on_top { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal };
@@ -871,6 +871,7 @@ impl App {
                     changed = true;
                 }
                 changed |= toggle(ui, &mut self.cfg.keyboard_on_at_start, "Keyboard mapping on at startup").changed();
+                changed |= toggle(ui, &mut self.cfg.automation_on_at_start, "Automation on at startup").changed();
                 if changed {
                     self.commit();
                 }
@@ -1046,6 +1047,10 @@ mod tests {
         }
 
         fn frame(&mut self, events: Vec<Event>) -> Vec<(String, Rect)> {
+            self.frame_with(&Status::default(), events)
+        }
+
+        fn frame_with(&mut self, st: &Status, events: Vec<Event>) -> Vec<(String, Rect)> {
             fn walk(s: &Shape, v: &mut Vec<(String, Rect)>) {
                 match s {
                     Shape::Vec(l) => l.iter().for_each(|s| walk(s, v)),
@@ -1057,7 +1062,7 @@ mod tests {
             let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(1180.0, 680.0)));
             let input = RawInput { screen_rect, time: Some(self.t), events, ..Default::default() };
             let app = &mut self.app;
-            let mut out = self.ctx.run_ui(input, |ui| app.draw(ui, &Status::default()));
+            let mut out = self.ctx.run_ui(input, |ui| app.draw(ui, st));
             out.textures_delta.clear();
             let mut v = vec![];
             out.shapes.iter().for_each(|s| walk(&s.shape, &mut v));
@@ -1126,6 +1131,26 @@ mod tests {
         assert!(rx.try_iter().any(|m| matches!(m, Msg::SetAutomation(true))));
         r.click("PANIC  F10");
         assert!(rx.try_iter().any(|m| matches!(m, Msg::Panic)));
+    }
+
+    #[test]
+    fn automation_at_startup_can_be_switched_on() {
+        let mut r = Rig::new(Tab::Settings);
+        let (engine, rx) = Engine::stub_with_rx();
+        r.app.engine = engine;
+        r.click("Automation on at startup");
+        assert!(r.app.cfg.automation_on_at_start && r.app.dirty);
+        assert!(rx.try_iter().any(|m| matches!(m, Msg::SetConfig(cfg) if cfg.automation_on_at_start)));
+    }
+
+    #[test]
+    fn a_controller_that_is_coming_back_is_not_called_disconnected() {
+        let mut r = Rig::new(Tab::Controller);
+        let mut pill = |retrying| {
+            let st = Status { retrying, ..Status::default() };
+            r.frame_with(&st, vec![]).iter().any(|(t, _)| t == "Reconnecting")
+        };
+        assert_eq!((pill(true), pill(false)), (true, false));
     }
 
     #[test]

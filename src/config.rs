@@ -100,6 +100,7 @@ pub struct Config {
     pub automation_hotkey: String,
     pub panic_hotkey: String,
     pub keyboard_on_at_start: bool,
+    pub automation_on_at_start: bool,
     pub always_on_top: bool,
     /// Show up as a PS4 controller instead of an Xbox 360 one.
     pub ps4_pad: bool,
@@ -115,6 +116,7 @@ impl Default for Config {
             automation_hotkey: "F9".into(),
             panic_hotkey: "F10".into(),
             keyboard_on_at_start: true,
+            automation_on_at_start: false,
             always_on_top: false,
             ps4_pad: false,
             bindings: vec![

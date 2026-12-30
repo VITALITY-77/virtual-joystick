@@ -21,6 +21,7 @@ Your PC sees a real Xbox 360 or PS4 controller. You move it with your mouse, you
 - **Press buttons on a timer.** For example: turn the right stick for 3 seconds, every 4 minutes.
 - **Be an Xbox 360 or a PS4 controller.** Switch in Settings.
 - **Keep working in the background.** Hotkeys, keys and timers go on while the app is minimized.
+- **Stay connected.** If Windows loses the controller, the app brings it back by itself.
 - **Stop at once.** `F10` lets go of everything.
 
 It is free, open source, and one small exe. No account, no ads, and it never goes online.
@@ -94,6 +95,7 @@ Add as many actions as you like, up to 64; each has its own timer.
 | **Global hotkeys** | Click one and press the key you want instead. |
 | **Keep this window on top** | The app stays visible over other windows. |
 | **Keyboard mapping on at startup** | Your keys work as soon as the app opens. |
+| **Automation on at startup** | Your timers start as soon as the app opens. `F9` then turns them **off**. |
 
 | Hotkey | Action |
 |---|---|
@@ -107,8 +109,10 @@ Settings are saved by themselves in `virtual-joystick.toml`, next to the exe.
 
 | Problem | What to do |
 |---|---|
-| **Driver not installed** | Do step 1 of [Install](#install), then press **Connect**. |
-| **Not connected** | Press **Connect**. If it keeps failing, restart Windows. |
+| **Driver not installed** | Do step 1 of [Install](#install). The controller connects by itself within half a minute. |
+| **Reconnecting** | Windows lost the controller, for example after sleep. The app keeps trying. If it stays like this, restart Windows. |
+| **Not connected** | You pressed **Disconnect**. Press **Connect**. |
+| **Opening the app again shows the same window** | That is on purpose: a second copy would plug in a second controller. |
 | **The game stops listening when I alt-tab** | Choose **PS4** in Settings. Some games ignore every controller in the background; the app cannot change that. |
 | **Keys and hotkeys do nothing in one game** | That game runs as administrator, and Windows hides its keys from other apps. Run Virtual Joystick as administrator too. The Panic button on screen always works. |
 | **My settings are gone** | If the settings file is damaged, the app keeps it as `virtual-joystick.toml.bad` and starts with defaults. |
@@ -146,6 +150,9 @@ user with Desktop and Start menu shortcuts.
 - `hook.rs` system-wide keyboard listener (low-level hook, event driven).
 - `pad.rs` the only code that talks to the driver.
 - `config.rs`, `keys.rs` settings (TOML) and key names.
+- `single.rs` makes sure only one copy is open.
+
+The words used in the code and the app are explained in [GLOSSARY.md](GLOSSARY.md).
 
 Not affiliated with Sony, Microsoft, Rockstar Games or Cfx.re.
 

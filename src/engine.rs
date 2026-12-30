@@ -250,7 +250,7 @@ impl Core {
             pressed: [false; 256],
             screen: Screen::default(),
             keyboard_on: cfg.keyboard_on_at_start,
-            automation_on: false,
+            automation_on: cfg.automation_on_at_start,
             auto: Vec::new(),
             plug,
             pad: None,
@@ -879,6 +879,21 @@ mod tests {
         driver.edit(|d| d.sent.clear());
         pass(&mut c, now, 240);
         assert!(driver.0.lock().unwrap().sent.iter().any(|o| o.rx == 32767), "no turn arrived");
+    }
+
+    #[test]
+    fn automation_can_be_on_from_the_start() {
+        let turns = |cfg: Config| {
+            let driver = FakeDriver::default();
+            let mut c = driver.engine(cfg);
+            let now = pass(&mut c, Instant::now(), 230);
+            assert!(driver.0.lock().unwrap().sent.is_empty(), "pressed before the wait was over");
+            pass(&mut c, now, 20);
+            let turned = driver.0.lock().unwrap().sent.iter().any(|o| o.rx == 32767);
+            (shown(&c).automation_on, turned)
+        };
+        assert_eq!(turns(Config { automation_on_at_start: true, ..turn_every_4_minutes() }), (true, true));
+        assert_eq!(turns(turn_every_4_minutes()), (false, false));
     }
 
     #[test]
