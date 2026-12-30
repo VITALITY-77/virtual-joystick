@@ -1,7 +1,7 @@
-//! The on-screen controller: a black-to-blue picture (assets/pad.png,
-//! rendered by assets/render_pad.py) with live sticks and lit buttons on top. It shows
-//! what the virtual pad is really sending and lets the mouse drive it. The
-//! virtual device is an Xbox 360 pad, so cross/circle/square/triangle send A/B/X/Y.
+//! The on-screen controller: a picture of the 3D model (assets/controller.glb, photographed
+//! by assets/render_model.py) with live sticks and lit buttons on top. It shows what the
+//! virtual controller is really sending and lets the mouse drive it. Cross, circle, square
+//! and triangle send A, B, X and Y. `render_model.py where` prints the places used below.
 
 use crate::engine::Screen;
 use crate::pad::{self, Output};
@@ -14,8 +14,11 @@ use eframe::egui::{
 /// The picture's area in the coordinates used below.
 const ORIGIN: Vec2 = vec2(187.0, 95.0);
 pub const SIZE: Vec2 = vec2(650.0, 465.0);
-const KNOB_R: f32 = 38.0;
-const TRAVEL: f32 = 20.0;
+/// Half the width of the stick's picture, and the radius of the stick's head in its middle.
+const KNOB: f32 = 50.0;
+const HEAD: f32 = 37.5;
+const STICK_Y: f32 = 367.9;
+const TRAVEL: f32 = 17.0;
 
 pub struct Art {
     pad: TextureHandle,
@@ -73,26 +76,32 @@ pub fn show(ui: &mut Ui, art: &Art, rect: Rect, out: &Output) -> Screen {
         }
     }
     for (id, x, y, w, h, bit) in [
-        ("back", 364.0, 180.0, 16.0, 31.0, pad::BACK),
-        ("start", 660.0, 180.0, 16.0, 31.0, pad::START),
-        ("a", 713.0, 292.0, 42.0, 42.0, pad::BTN_A),
-        ("b", 758.0, 247.0, 42.0, 42.0, pad::BTN_B),
-        ("x", 668.0, 247.0, 42.0, 42.0, pad::BTN_X),
-        ("y", 713.0, 202.0, 42.0, 42.0, pad::BTN_Y),
-        ("du", 313.0, 217.0, 35.0, 44.0, pad::DPAD_UP),
-        ("dd", 313.0, 277.0, 35.0, 44.0, pad::DPAD_DOWN),
-        ("dl", 283.0, 247.0, 44.0, 35.0, pad::DPAD_LEFT),
-        ("dr", 343.0, 247.0, 44.0, 35.0, pad::DPAD_RIGHT),
+        ("back", 362.0, 207.0, 18.0, 29.0, pad::BACK),
+        ("start", 662.0, 207.0, 18.0, 29.0, pad::START),
+        ("a", 711.0, 320.5, 41.0, 39.0, pad::BTN_A),
+        ("b", 758.2, 275.2, 41.0, 41.0, pad::BTN_B),
+        ("x", 664.8, 276.2, 41.0, 41.0, pad::BTN_X),
+        ("y", 711.8, 230.0, 41.0, 41.0, pad::BTN_Y),
+        ("du", 312.5, 242.0, 38.0, 39.0, pad::DPAD_UP),
+        ("dd", 311.2, 309.5, 38.0, 40.0, pad::DPAD_DOWN),
+        ("dl", 277.5, 275.0, 41.0, 37.0, pad::DPAD_LEFT),
+        ("dr", 346.0, 277.0, 41.0, 37.0, pad::DPAD_RIGHT),
     ] {
-        let rounding = if id.len() == 1 { 21.0 } else { 7.0 };
+        let rounding = if id.len() == 1 { 20.5 } else { 8.0 };
         if key(ui, id, v.rect(x, y, w, h), lit(bit), rounding) {
             s.buttons |= bit;
         }
     }
 
-    (s.lx, s.ly) = stick(ui, art, &v, "ls", 409.0, (out.lx, out.ly), lit(pad::L3));
-    (s.rx, s.ry) = stick(ui, art, &v, "rs", 615.0, (out.rx, out.ry), lit(pad::R3));
+    (s.lx, s.ly) = stick(ui, art, &v, "ls", 410.3, (out.lx, out.ly), lit(pad::L3));
+    (s.rx, s.ry) = stick(ui, art, &v, "rs", 613.7, (out.rx, out.ry), lit(pad::R3));
     s
+}
+
+/// Cyan light that is added to what is below it, so a lit key keeps its shape and its symbol.
+fn light(strength: f32) -> Color32 {
+    let [r, g, b, _] = theme::CYAN.gamma_multiply(strength).to_array();
+    Color32::from_rgba_premultiplied(r, g, b, 0)
 }
 
 /// A face, D-pad or menu key; lit or held keys glow.
@@ -104,24 +113,26 @@ fn key(ui: &mut Ui, id: &str, rect: Rect, lit: bool, rounding: f32) -> bool {
     let r = rounding.min(rect.width() / 2.0).min(rect.height() / 2.0);
     let p = ui.painter();
     if lit || down {
-        p.add(Shape::Rect(egui::epaint::RectShape::filled(rect.expand(5.0), r + 5.0, theme::CYAN.gamma_multiply(0.55)).with_blur_width(12.0)));
-        p.rect_filled(rect, r, theme::CYAN.gamma_multiply(0.5));
-        p.rect_stroke(rect, r, Stroke::new(2.0, Color32::WHITE), StrokeKind::Outside);
+        p.add(Shape::Rect(egui::epaint::RectShape::filled(rect.expand(5.0), r + 5.0, light(0.4)).with_blur_width(16.0)));
+        p.rect_filled(rect, r, light(0.08));
+        p.rect_stroke(rect, r, Stroke::new(1.5, Color32::WHITE), StrokeKind::Inside);
     } else if resp.hovered() {
         p.rect_stroke(rect, r, Stroke::new(1.5, theme::CYAN), StrokeKind::Outside);
     }
     down
 }
 
-/// Visible part of a left shoulder key: x, top y, bottom y (the shapes in render_pad.py).
+/// Visible part of a left shoulder key: x, top y, bottom y.
 type Curve = [(f32, f32, f32)];
-const TRIGGER: [(f32, f32, f32); 7] = [
-    (281.0, 151.0, 152.5), (291.0, 142.0, 146.7), (303.0, 134.5, 142.0), (317.0, 129.0, 138.5),
-    (332.0, 127.0, 137.0), (346.0, 129.0, 137.0), (356.0, 135.0, 138.5),
+const TRIGGER: [(f32, f32, f32); 11] = [
+    (289.0, 146.5, 149.0), (295.5, 143.5, 146.5), (302.0, 139.5, 144.5), (308.5, 136.5, 143.5),
+    (315.0, 135.0, 142.5), (321.5, 134.0, 142.0), (328.0, 133.5, 142.0), (334.5, 133.5, 142.5),
+    (341.0, 135.0, 143.5), (347.5, 136.5, 145.5), (355.0, 140.0, 147.0),
 ];
-const BUMPER: [(f32, f32, f32); 7] = [
-    (274.0, 162.0, 163.0), (280.0, 153.0, 160.0), (290.0, 147.0, 157.0), (305.0, 141.5, 153.0),
-    (322.0, 138.0, 149.0), (338.0, 136.8, 147.0), (360.0, 140.5, 147.0),
+const BUMPER: [(f32, f32, f32); 12] = [
+    (269.5, 168.5, 178.0), (277.5, 155.0, 179.5), (285.5, 150.0, 178.0), (294.0, 147.0, 176.0),
+    (302.0, 144.5, 174.5), (310.0, 143.0, 173.0), (318.5, 142.5, 171.5), (326.5, 142.5, 170.5),
+    (334.5, 142.5, 169.5), (343.0, 144.5, 168.5), (351.0, 146.0, 167.5), (359.5, 159.5, 165.5),
 ];
 
 /// The key at (x, y): the bumper (true) or the trigger behind it (false).
@@ -133,8 +144,11 @@ fn shoulder_at(x: f32, y: f32) -> Option<bool> {
             egui::remap_clamp(x, w[0].0..=w[1].0, side(&w[0])..=side(&w[1]))
         })
     };
-    let on_a_key = y >= edge(&TRIGGER, |c| c.1).min(edge(&BUMPER, |c| c.1)) - SLACK && y <= edge(&BUMPER, |c| c.2) + SLACK;
-    on_a_key.then(|| y >= edge(&BUMPER, |c| c.1))
+    let bumper = edge(&BUMPER, |c| c.1);
+    let trigger = (TRIGGER[0].0 - SLACK..=TRIGGER[TRIGGER.len() - 1].0 + SLACK).contains(&x);
+    let top = if trigger { edge(&TRIGGER, |c| c.1) } else { bumper };
+    let on_a_key = y >= top - SLACK && y <= edge(&BUMPER, |c| c.2) + SLACK;
+    on_a_key.then_some(!trigger || y >= bumper)
 }
 
 /// The trigger and bumper of one side, which peek out above the shell. They are
@@ -142,7 +156,7 @@ fn shoulder_at(x: f32, y: f32) -> Option<bool> {
 fn shoulders(ui: &mut Ui, v: &View, right: bool, trigger_lit: bool, bumper_lit: bool) -> (bool, bool) {
     let mirror = |x: f32| if right { 1024.0 - x } else { x };
     let resp = ui
-        .interact(v.rect(mirror(318.0), 143.5, 90.0, 39.0), ui.scope_id().with(("pad", "shoulders", right)), Sense::click_and_drag());
+        .interact(v.rect(mirror(315.0), 156.0, 97.0, 53.0), ui.scope_id().with(("pad", "shoulders", right)), Sense::click_and_drag());
     let down = resp.is_pointer_button_down_on();
     // While held, the place of the press decides, not where the pointer slid to.
     let at = if down { ui.input(|i| i.pointer.press_origin()) } else { resp.hover_pos() };
@@ -170,8 +184,8 @@ fn curved(ui: &Ui, v: &View, curve: &Curve, mirror: impl Fn(f32) -> f32, on: boo
         let (a, b) = (v.at(mirror(x), y0), v.at(mirror(x), y1));
         outline.push(a);
         bottom.push(b);
-        glow.colored_vertex(a, theme::CYAN.gamma_multiply(0.75));
-        glow.colored_vertex(b, theme::CYAN.gamma_multiply(0.45));
+        glow.colored_vertex(a, light(0.35));
+        glow.colored_vertex(b, light(0.2));
         if i > 0 {
             glow.add_triangle(2 * i - 2, 2 * i - 1, 2 * i);
             glow.add_triangle(2 * i - 1, 2 * i, 2 * i + 1);
@@ -181,8 +195,8 @@ fn curved(ui: &Ui, v: &View, curve: &Curve, mirror: impl Fn(f32) -> f32, on: boo
     let p = ui.painter();
     if on {
         p.add(glow);
-        p.add(Shape::closed_line(outline.clone(), Stroke::new(6.0, theme::CYAN.gamma_multiply(0.3))));
-        p.add(Shape::closed_line(outline, Stroke::new(1.8, Color32::WHITE)));
+        p.add(Shape::closed_line(outline.clone(), Stroke::new(6.0, light(0.3))));
+        p.add(Shape::closed_line(outline, Stroke::new(1.5, Color32::WHITE)));
     } else {
         p.add(Shape::closed_line(outline, Stroke::new(1.5, theme::CYAN)));
     }
@@ -190,7 +204,7 @@ fn curved(ui: &Ui, v: &View, curve: &Curve, mirror: impl Fn(f32) -> f32, on: boo
 
 /// One analog stick. The knob follows the real output; dragging requests a value.
 fn stick(ui: &mut Ui, art: &Art, v: &View, id: &str, x: f32, out: (i16, i16), pressed: bool) -> (f32, f32) {
-    let rect = v.rect(x, 327.0, 102.0, 102.0);
+    let rect = v.rect(x, STICK_Y, 100.0, 100.0);
     let center = rect.center();
     let travel = TRAVEL * v.k;
     let resp = ui
@@ -207,13 +221,13 @@ fn stick(ui: &mut Ui, art: &Art, v: &View, id: &str, x: f32, out: (i16, i16), pr
         }
     }
     let knob = center + vec2(f32::from(out.0) / 32767.0, -f32::from(out.1) / 32767.0) * travel;
-    let r = KNOB_R * v.k;
+    let r = HEAD * v.k;
     let p = ui.painter();
-    p.circle_filled(knob + vec2(0.0, 4.0 * v.k), r, Color32::from_black_alpha(70));
     let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-    p.image(art.knob.id(), Rect::from_center_size(knob, Vec2::splat(r * 2.0)), uv, Color32::WHITE);
+    p.image(art.knob.id(), Rect::from_center_size(knob, Vec2::splat(2.0 * KNOB * v.k)), uv, Color32::WHITE);
     if out != (0, 0) || pressed {
-        p.circle_stroke(knob, r, Stroke::new(2.0, Color32::WHITE));
+        p.circle_stroke(knob, r, Stroke::new(6.0, light(0.35)));
+        p.circle_stroke(knob, r, Stroke::new(1.5, Color32::WHITE));
     }
     value
 }
@@ -225,15 +239,16 @@ mod tests {
 
     #[test]
     fn shoulder_keys_split_along_their_curve() {
-        // The trigger's low outer end belongs to the trigger, not the bumper.
-        assert_eq!(shoulder_at(291.0, 144.0), Some(false));
-        assert_eq!(shoulder_at(332.0, 130.0), Some(false));
-        assert_eq!(shoulder_at(332.0, 142.0), Some(true));
-        assert_eq!(shoulder_at(280.0, 157.0), Some(true));
-        assert_eq!(shoulder_at(362.0, 145.0), Some(true));
+        // The trigger peeks out above the bumper; its outer end is covered by it.
+        assert_eq!(shoulder_at(300.0, 141.0), Some(false));
+        assert_eq!(shoulder_at(332.0, 137.0), Some(false));
+        assert_eq!(shoulder_at(332.0, 150.0), Some(true));
+        assert_eq!(shoulder_at(274.0, 170.0), Some(true));
+        assert_eq!(shoulder_at(355.0, 160.0), Some(true));
         // Empty space above and the shell below press nothing.
-        assert_eq!(shoulder_at(281.0, 126.0), None);
-        assert_eq!(shoulder_at(355.0, 160.0), None);
+        for (x, y) in [(281.0, 126.0), (272.0, 152.0), (330.0, 176.0)] {
+            assert_eq!(shoulder_at(x, y), None, "{x} {y}");
+        }
     }
 
     /// Where a point of the picture is in the test window: 1.5 times the size, off the corner.
@@ -264,10 +279,10 @@ mod tests {
 
         let none = Screen::default();
         for (pos, want) in [
-            (at(291.0, 144.0), Screen { lt: 255, ..none }),
-            (at(332.0, 139.0), Screen { buttons: pad::LB, ..none }),
-            (at(733.0, 144.0), Screen { rt: 255, ..none }),
-            (at(692.0, 139.0), Screen { buttons: pad::RB, ..none }),
+            (at(300.0, 141.0), Screen { lt: 255, ..none }),
+            (at(332.0, 155.0), Screen { buttons: pad::LB, ..none }),
+            (at(724.0, 141.0), Screen { rt: 255, ..none }),
+            (at(692.0, 155.0), Screen { buttons: pad::RB, ..none }),
             (at(281.0, 126.0), none),
         ] {
             frame(vec![Event::PointerMoved(pos)]);
@@ -277,7 +292,7 @@ mod tests {
         }
 
         // Pressed on the trigger, then slid onto the bumper: still only the trigger.
-        let (from, to) = (at(332.0, 130.0), at(332.0, 142.0));
+        let (from, to) = (at(332.0, 137.0), at(332.0, 155.0));
         frame(vec![Event::PointerMoved(from)]);
         frame(vec![button(from, true)]);
         assert_eq!(frame(vec![Event::PointerMoved(to)]), Screen { lt: 255, ..none });
