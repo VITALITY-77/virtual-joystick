@@ -92,7 +92,7 @@ Add as many routines as you like, up to 64; each has its own timer.
 
 | Game | Works alt-tabbed? |
 |---|---|
-| **FiveM** (GTA V) | Yes, but not out of the box: set **Settings > Controller type > PS4** once. Tested on 22 December 2026. |
+| **FiveM** (GTA V) | Yes, but not out of the box: set **Settings > Controller type > PS4** once. Last tested in the game on 22 December 2026, before version 1.2. |
 | Other games | It depends on the game. Do the test below, it takes a minute. |
 
 Why PS4? In FiveM an Xbox controller goes silent as soon as the game is not the window in front.
