@@ -12,6 +12,7 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::{
     GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
 };
+use windows_sys::Win32::UI::Input::{RegisterRawInputDevices, RAWINPUTDEVICE, RIDEV_REMOVE};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetMessageW, KillTimer, PeekMessageW, PostThreadMessageW, SetTimer,
     SetWindowsHookExW, UnhookWindowsHookEx, KBDLLHOOKSTRUCT, MSG, PM_NOREMOVE, WH_KEYBOARD_LL,
@@ -36,6 +37,17 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
     }
     // SAFETY: forwards the untouched arguments down the hook chain.
     unsafe { CallNextHookEx(null_mut(), code, wparam, lparam) }
+}
+
+/// Gives back the raw keyboard input that the window library (winit) asks for but this app does
+/// not use. As long as a program has it, Windows hides most of the keys pressed in that program's
+/// own window from every low-level hook: with this app in front, 19 of 20 presses of a hotkey,
+/// even Stop, were lost. Call it once the window exists.
+pub fn drop_raw_input() {
+    // Usage page 1, usage 6: keyboards.
+    let keyboard = RAWINPUTDEVICE { usUsagePage: 1, usUsage: 6, dwFlags: RIDEV_REMOVE, hwndTarget: null_mut() };
+    // SAFETY: one valid entry, with its size. If it fails, nothing changes.
+    unsafe { RegisterRawInputDevices(&keyboard, 1, size_of::<RAWINPUTDEVICE>() as u32) };
 }
 
 pub struct Hook {

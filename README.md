@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/controller-3d.webp" width="720" alt="A blue and black game controller turning in 3D, its right stick going round">
+<img src="docs/controller-3d.webp" width="720" alt="A black and blue game controller with a silver V, turning in 3D">
 
 # Virtual Joystick
 
@@ -8,7 +8,7 @@
 Your PC sees a real Xbox 360 or PS4 controller. You move it with your mouse, your keyboard, or a timer.
 
 [**Download for Windows**](https://github.com/VITALITY-77/virtual-joystick/releases/latest) ·
-[Install](#install) · [How it works](#how-it-works) · [Automatic timer](#set-an-automatic-timer) · [Settings](#settings) · [Help](#something-not-working)
+[Install](#install) · [How it works](#how-it-works) · [Routines](#routines-press-buttons-on-a-timer) · [Alt-tab](#does-it-work-while-i-am-alt-tabbed) · [Settings](#settings) · [Help](#something-not-working) · [3D model](#the-3d-controller)
 
 </div>
 
@@ -18,11 +18,11 @@ Your PC sees a real Xbox 360 or PS4 controller. You move it with your mouse, you
 
 - **Play with the mouse.** Drag the sticks and hold the buttons on screen.
 - **Play with the keyboard.** Give any controller button a key, in any game that supports controllers.
-- **Press buttons on a timer.** For example: turn the right stick for 3 seconds, every 4 minutes.
+- **Press buttons on a timer.** A *routine* holds a button, waits, and does it again. For example: turn the right stick for 3 seconds, every 4 minutes.
 - **Be an Xbox 360 or a PS4 controller.** Switch in Settings.
-- **Keep working in the background.** Hotkeys, keys and timers go on while the app is minimized.
+- **Keep working in the background.** Hotkeys, keys and routines go on while the app is minimized or behind the game.
 - **Stay connected.** If Windows loses the controller, the app brings it back by itself.
-- **Stop at once.** `F10` lets go of everything.
+- **Stop at once.** `F10` or the red button lets go of everything, and the app shows that it did.
 
 It is free, open source, and one small exe. No account, no ads, and it never goes online.
 
@@ -49,7 +49,7 @@ To remove it, close the app and delete its folder. The driver is in Windows' lis
 flowchart LR
     M[Mouse on the<br>on-screen controller] --> V
     K[Your keyboard] --> V
-    T[Timer] --> V
+    T[Routines] --> V
     V[Virtual Joystick] --> D[ViGEmBus driver] --> G[Your game sees<br>a normal controller]
 ```
 
@@ -63,27 +63,51 @@ You can use all three at the same time. The controller on screen always shows wh
 2. Click a key to change it, then press the new one. `Esc` cancels.
 3. Turn on **Keyboard mapping**, or press `F8` in the game.
 
-You can also click a label on the **Controller** page, such as *LEFT TRIGGER*, and press a key.
+You can also click a label on the **Controller** page, such as *Left trigger*, and press a key.
 
-## Set an automatic timer
+## Routines: press buttons on a timer
 
-![The controller page while a timer counts down to zero and then turns the right stick](docs/timer.webp)
+![A routine counts down to zero and then turns the right stick](docs/timer.webp)
 
-![The Automation page with two timed actions and their countdowns](docs/automation.webp)
+![The Routines page with two routines and their countdowns](docs/routines.webp)
 
-1. Open **Automation** and click **+ Add timed action**.
+1. Open **Routines** and click **+ Add routine**.
 2. **Pick what to press**, for example *Right stick right* to turn the camera.
 3. **Hold for**: how long to press it, up to 60 seconds.
-4. **then wait**: how long until the next press, up to 24 hours. Turn on **random time** to wait
+4. **then wait**: how long until the next press, up to 24 hours. Turn on **Random time** to wait
    a different time each round, between two limits.
-5. Turn on **Automation**, or press `F9` in the game. The countdown shows when the next press comes.
+5. Switch **Routines** on, or press `F9` in the game. The ring and the countdown show when the next press comes.
 
 Click a time to type it: `4 min`, `4:30`, `3.77 s` and `500 ms` all work. You can also drag it left or right.
-Add as many actions as you like, up to 64; each has its own timer.
+Add as many routines as you like, up to 64; each has its own timer.
 
 > [!TIP]
 > **A full turn of the camera:** set *Right stick right*, **wait** `10 s` for now, and change **Hold for**
 > until your character turns exactly once. Every game turns at its own speed. Then set the wait you want.
+
+## Does it work while I am alt-tabbed?
+
+**Virtual Joystick does, always.** It keeps sending while it is minimized or while you use another window.
+**The game must also keep listening**, and that is up to the game.
+
+| Game | Works alt-tabbed? |
+|---|---|
+| **FiveM** (GTA V) | Yes, but not out of the box: set **Settings > Controller type > PS4** once. Tested on 22 December 2026. |
+| Other games | It depends on the game. Do the test below, it takes a minute. |
+
+Why PS4? In FiveM an Xbox controller goes silent as soon as the game is not the window in front.
+A PS4 controller is read in another way, and that way keeps working.
+
+**Test any game:**
+
+1. In the game's video settings choose *borderless* or *windowed*, so that you can still see it after you alt-tab.
+2. In Virtual Joystick choose the **PS4** controller type. Restart the game if it does not notice the change.
+3. Alt-tab to Virtual Joystick and drag the right stick with the mouse.
+4. Does the camera in the game turn? Then keys and routines work too while you are alt-tabbed.
+5. Nothing moves? Try the **Xbox 360** type. If that does nothing either, the game ignores every controller
+   in the background, and no setting in this app can change that.
+
+A game may still log you out for being away, and servers have their own rules about it. Check them first.
 
 ## Settings
 
@@ -95,26 +119,30 @@ Add as many actions as you like, up to 64; each has its own timer.
 | **Global hotkeys** | Click one and press the key you want instead. |
 | **Keep this window on top** | The app stays visible over other windows. |
 | **Keyboard mapping on at startup** | Your keys work as soon as the app opens. |
-| **Automation on at startup** | Your timers start as soon as the app opens. `F9` then turns them **off**. |
+| **Routines on at startup** | Your routines start as soon as the app opens. `F9` then turns them **off**. |
 
 | Hotkey | Action |
 |---|---|
 | `F8` | Keyboard mapping on or off |
-| `F9` | Automation on or off |
-| `F10` | Panic: both off, everything released |
+| `F9` | Routines on or off |
+| `F10` | Stop: both off, everything released |
 
-Settings are saved by themselves in `virtual-joystick.toml`, next to the exe.
+Settings are saved by themselves in `virtual-joystick.toml`, next to the exe. Files from older versions keep working.
+
+The moving background follows Windows: switch off **Settings > Accessibility > Visual effects > Animation effects**
+and it stands still. It also stands still whenever another window is in front, so it takes nothing from your game.
 
 ## Something not working?
 
 | Problem | What to do |
 |---|---|
 | **Driver not installed** | Do step 1 of [Install](#install). The controller connects by itself within half a minute. |
-| **Reconnecting** | Windows lost the controller, for example after sleep. The app keeps trying. If it stays like this, restart Windows. |
+| **Connecting** (and it stays) | Windows lost the controller, for example after sleep. The app keeps trying. If it stays like this, restart Windows. |
 | **Not connected** | You pressed **Disconnect**. Press **Connect**. |
 | **Opening the app again shows the same window** | That is on purpose: a second copy would plug in a second controller. |
-| **The game stops listening when I alt-tab** | Choose **PS4** in Settings. Some games ignore every controller in the background; the app cannot change that. |
-| **Keys and hotkeys do nothing in one game** | That game runs as administrator, and Windows hides its keys from other apps. Run Virtual Joystick as administrator too. The Panic button on screen always works. |
+| **The game stops listening when I alt-tab** | Choose **PS4** in Settings. More in [Does it work while I am alt-tabbed?](#does-it-work-while-i-am-alt-tabbed) |
+| **F8, F9 or F10 do nothing** | On many laptops these keys change the sound or the light. Hold `Fn` as well, or pick other keys in Settings. |
+| **Keys and hotkeys do nothing in one game** | That game runs as administrator, and Windows hides its keys from other apps. Run Virtual Joystick as administrator too. The Stop button on screen always works. |
 | **My settings are gone** | If the settings file is damaged, the app keeps it as `virtual-joystick.toml.bad` and starts with defaults. |
 
 Still stuck? [Open an issue](https://github.com/VITALITY-77/virtual-joystick/issues).
@@ -143,10 +171,10 @@ user with Desktop and Start menu shortcuts.
 
 - `main.rs` window setup.
 - `ui.rs`, `padview.rs` the interface, theme and on-screen pad.
-- `glass.rs` the backdrop and glass panels. Own code; the look is inspired by [Liquid Glass UI](https://github.com/bilalgursen/liquid-glass).
-- `assets/` the controller picture and the script that renders it (`python render_pad.py`, needs numpy and Pillow); `make_icon.py` draws the logo and `make_spin.py` the turning controller above from it.
-- `engine.rs` one thread that owns the pad: merges on-screen, keyboard and
-  automation input, sleeps on a channel until something happens.
+- `glass.rs` the moving backdrop, the glass panels and the light around a mode that is on.
+- `assets/` the 3D controller, its pictures and the scripts that make them (see below).
+- `engine.rs` one thread that owns the pad: merges the input of the screen, the keyboard and the
+  routines, and sleeps on a channel until something happens. The code and the settings file call routines `automation` and `actions`.
 - `hook.rs` system-wide keyboard listener (low-level hook, event driven).
 - `pad.rs` the only code that talks to the driver.
 - `config.rs`, `keys.rs` settings (TOML) and key names.
@@ -154,8 +182,38 @@ user with Desktop and Start menu shortcuts.
 
 The words used in the code and the app are explained in [GLOSSARY.md](GLOSSARY.md).
 
+## The 3D controller
+
+[`assets/controller.glb`](assets/controller.glb) is the controller you see in the app: 66 parts, 2 MB, ready for
+Blender, three.js or any other program that opens glTF files.
+
+It is **"PS5 Controller" by [Taohid Animation](https://sketchfab.com/taohidanimation)**
+([Sketchfab](https://sketchfab.com/3d-models/ps5-controller-b7bb9c5102a04cb0b1966c6d02bad7d6)), licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), in the copy split into parts from
+[Kollynce/dualsense-controller](https://github.com/Kollynce/dualsense-controller).
+**Changed here:** a new black-to-blue paint, new materials and key symbols, and a silver V, for VITALITY, in place of the logo.
+
+| Script | What it makes |
+|---|---|
+| `paint_model.py` | `controller.glb` from the original model |
+| `render_model.py` | the pictures in the app and the turning controller at the top of this page |
+| `make_icon.py` | the app icon |
+
+The pictures are rendered with [Mitsuba 3](https://www.mitsuba-renderer.org) and cleaned with
+[Intel Open Image Denoise](https://www.openimagedenoise.org).
+
+## Thanks
+
+All code here is written for this app. These are where ideas for the look came from:
+
+- [Liquid Glass UI](https://github.com/bilalgursen/liquid-glass) and Apple's Liquid Glass: the glass panels.
+- [Libraries.dev](https://github.com/Jakubantalik/Libraries.dev) by Jakub Antalik: the light that runs around a mode that is on, and the tab that stretches like a drop.
+- [Evil Charts](https://github.com/legions-developer/evilcharts): the countdown ring.
+- [60fps.design](https://60fps.design): slow, flowing motion.
+
 Not affiliated with Sony, Microsoft, Rockstar Games or Cfx.re.
 
 ## License
 
-[MIT](LICENSE).
+The code is [MIT](LICENSE). The 3D model and the pictures made from it (`assets/controller.glb`, `pad.png`, `knob.png`,
+`icon.png`, `icon.ico` and the pictures in `docs/`) are under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/): keep the credit above when you use them.

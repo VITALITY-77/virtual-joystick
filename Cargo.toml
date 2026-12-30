@@ -3,7 +3,7 @@ name = "virtual-joystick"
 version = "1.2.0"
 edition = "2021"
 license = "MIT"
-description = "Virtual Xbox 360 or PS4 controller with an on-screen pad, global keyboard bindings and timed actions."
+description = "Virtual Xbox 360 or PS4 controller with an on-screen 3D controller, global keyboard bindings and timed routines."
 publish = false
 
 [profile.release]

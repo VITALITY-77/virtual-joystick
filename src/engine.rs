@@ -489,7 +489,7 @@ impl Core {
     fn set_automation(&mut self, on: bool) {
         if self.automation_on != on {
             self.automation_on = on;
-            self.log("INFO", if on { "Automation ON" } else { "Automation OFF" });
+            self.log("INFO", if on { "Routines on" } else { "Routines off" });
             self.schedule_all(Instant::now());
         }
     }
@@ -500,7 +500,7 @@ impl Core {
         self.screen = Screen::default();
         self.schedule_all(Instant::now());
         self.edit(|s| s.stopped = Some(Instant::now()));
-        self.log("INFO", "Everything stopped: keyboard mapping and automation off, controller released");
+        self.log("INFO", "Everything stopped: keyboard mapping and routines off, controller released");
     }
 
     fn tick(&mut self, now: Instant) {

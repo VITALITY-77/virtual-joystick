@@ -104,7 +104,9 @@ pub const SECS: (f32, f32) = (0.05, 86_400.0);
 pub struct Config {
     pub keyboard_hotkey: String,
     pub automation_hotkey: String,
-    pub panic_hotkey: String,
+    /// Called `panic_hotkey` up to 1.1.
+    #[serde(alias = "panic_hotkey")]
+    pub stop_hotkey: String,
     pub keyboard_on_at_start: bool,
     pub automation_on_at_start: bool,
     pub always_on_top: bool,
@@ -120,7 +122,7 @@ impl Default for Config {
         Self {
             keyboard_hotkey: "F8".into(),
             automation_hotkey: "F9".into(),
-            panic_hotkey: "F10".into(),
+            stop_hotkey: "F10".into(),
             keyboard_on_at_start: true,
             automation_on_at_start: false,
             always_on_top: false,
@@ -148,9 +150,9 @@ impl Config {
         if self.ps4_pad { "PS4" } else { "Xbox 360" }
     }
 
-    /// Keyboard, automation, panic: the slot order used everywhere.
+    /// Keyboard, automation, stop: the slot order used everywhere.
     pub fn hotkeys(&self) -> [&String; 3] {
-        [&self.keyboard_hotkey, &self.automation_hotkey, &self.panic_hotkey]
+        [&self.keyboard_hotkey, &self.automation_hotkey, &self.stop_hotkey]
     }
 
     /// Default bindings, minus any whose key is currently a hotkey.
@@ -166,13 +168,13 @@ impl Config {
     }
 
     /// Clamps every value into its valid range. A bad hotkey gets its default; if
-    /// that key is taken, all three go back to F8/F9/F10 so Panic always exists.
+    /// that key is taken, all three go back to F8/F9/F10 so Stop always exists.
     pub fn sanitize(&mut self) {
         let defaults = Config::default();
         let slots = [
             (&mut self.keyboard_hotkey, defaults.keyboard_hotkey),
             (&mut self.automation_hotkey, defaults.automation_hotkey),
-            (&mut self.panic_hotkey, defaults.panic_hotkey),
+            (&mut self.stop_hotkey, defaults.stop_hotkey),
         ];
         let mut used: Vec<u32> = Vec::new();
         for (slot, fallback) in slots {
@@ -191,7 +193,7 @@ impl Config {
             let d = Config::default();
             self.keyboard_hotkey = d.keyboard_hotkey;
             self.automation_hotkey = d.automation_hotkey;
-            self.panic_hotkey = d.panic_hotkey;
+            self.stop_hotkey = d.stop_hotkey;
         }
         self.bindings.truncate(MAX_ENTRIES);
         self.actions.truncate(MAX_ENTRIES);
@@ -307,28 +309,28 @@ mod tests {
         let mut c = Config {
             keyboard_hotkey: "F9".into(),
             automation_hotkey: "F9".into(),
-            panic_hotkey: "bogus".into(),
+            stop_hotkey: "bogus".into(),
             actions: vec![AutoAction { hold_ms: 0, min_secs: 500.0, max_secs: 1.0, ..Default::default() }],
             ..Config::default()
         };
         c.sanitize();
         // F9 twice cannot be repaired one by one: all three go back to defaults.
         assert_eq!(c.hotkeys(), ["F8", "F9", "F10"]);
-        assert_eq!(c.panic_hotkey, "F10");
+        assert_eq!(c.stop_hotkey, "F10");
         let a = &c.actions[0];
         assert!(a.hold_ms >= HOLD_MS.0 && a.max_secs >= a.min_secs);
     }
 
     #[test]
-    fn panic_hotkey_is_never_left_empty() {
-        let mut c = Config { keyboard_hotkey: "F10".into(), panic_hotkey: "F10".into(), ..Config::default() };
+    fn stop_hotkey_is_never_left_empty() {
+        let mut c = Config { keyboard_hotkey: "F10".into(), stop_hotkey: "F10".into(), ..Config::default() };
         c.sanitize();
         assert_eq!(c.hotkeys(), ["F8", "F9", "F10"]);
     }
 
     #[test]
     fn reset_never_binds_a_hotkey() {
-        let mut c = Config { panic_hotkey: "Q".into(), ..Config::default() };
+        let mut c = Config { stop_hotkey: "Q".into(), ..Config::default() };
         c.reset_bindings();
         assert!(c.bindings.iter().all(|b| b.key != "Q"));
         assert_eq!(c.bindings.len(), Config::default().bindings.len() - 1);

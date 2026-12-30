@@ -1,5 +1,5 @@
 //! Virtual Joystick: a virtual Xbox 360 or PS4 controller with an on-screen pad,
-//! system-wide keyboard bindings and timed actions.
+//! system-wide keyboard bindings and timed routines.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -18,7 +18,7 @@ mod ui;
 
 use eframe::egui;
 use windows_sys::Win32::Foundation::RECT;
-use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, SystemParametersInfoW, MB_ICONERROR, SPI_GETWORKAREA};
+use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, SystemParametersInfoW, MB_ICONERROR, SPI_GETCLIENTAREAANIMATION, SPI_GETWORKAREA};
 
 /// Position and inner size of the window: centred in the part of the screen that the
 /// taskbar leaves free, and small enough to fit there.
@@ -43,6 +43,14 @@ fn work_area() -> egui::Rect {
 const TITLE: &str = "Virtual Joystick";
 
 /// The release build has no console, so a startup failure needs a window.
+/// Windows' "Animation effects" setting. On, if Windows does not say.
+fn animations_on() -> bool {
+    let mut on = 1;
+    // SAFETY: this action writes one BOOL to the pointer.
+    unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast::<windows_sys::Win32::Foundation::BOOL>().cast(), 0) };
+    on != 0
+}
+
 fn error_box(text: &str) {
     let (text, title) = (single::wide(text), single::wide(TITLE));
     // SAFETY: both strings are NUL-terminated and outlive the call.
