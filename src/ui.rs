@@ -466,7 +466,12 @@ impl App {
                     self.engine.send(Msg::Disconnect);
                 }
             } else {
-                pill(ui, look, if st.driver_missing { BAD } else { WARN }, if st.driver_missing { "Driver not installed" } else { "Not connected" });
+                let (color, text) = match (st.driver_missing, st.retrying) {
+                    (true, _) => (BAD, "Driver not installed"),
+                    (_, true) => (WARN, "Reconnecting"),
+                    _ => (WARN, "Not connected"),
+                };
+                pill(ui, look, color, text);
                 if pill_button(ui, look, None, RichText::new("Connect"), GLASS).clicked() {
                     self.engine.send(Msg::Connect);
                 }
@@ -657,7 +662,7 @@ impl App {
     fn driver_banner(&self, ui: &mut Ui, look: &Look) {
         error_card(ui, look, |ui| {
             ui.label(title("The ViGEmBus driver is not installed").color(BAD));
-            ui.label("Windows cannot create a virtual controller without it. Install it once (needs administrator rights), then press Connect.");
+            ui.label("Windows cannot create a virtual controller without it. Install it once (needs administrator rights). The controller then connects by itself within half a minute.");
             if ui.button("Open the driver download page").clicked() {
                 let _ = std::process::Command::new(std::env::var("SystemRoot").map_or_else(|_| "cmd".into(), |r| format!("{r}\\System32\\cmd.exe"))).args(["/C", "start", "", DRIVER_URL]).spawn();
             }
@@ -753,7 +758,7 @@ impl App {
             });
         });
         if st.automation_on && !st.connected {
-            ui.colored_label(WARN, "Automation is on, but no controller is connected, so nothing is being sent.");
+            ui.colored_label(WARN, if st.retrying { "Automation is on, but the controller is gone. The app keeps trying to bring it back." } else { "Automation is on, but no controller is connected, so nothing is being sent." });
         }
         ui.add_space(4.0);
         let mut changed = false;
@@ -977,7 +982,7 @@ impl App {
                 if let Some(e) = &st.connect_error {
                     error_card(ui, look, |ui| {
                         ui.label(title("The controller could not be plugged in").color(BAD));
-                        ui.label(format!("The ViGEmBus driver answered: {e}. Press Connect to try again. If that keeps failing, restart Windows."));
+                        ui.label(format!("The ViGEmBus driver answered: {e}. The app keeps trying. If this stays, restart Windows."));
                     });
                 }
                 if st.hook_failed {
