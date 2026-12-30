@@ -13,6 +13,7 @@ mod hook;
 mod keys;
 mod pad;
 mod padview;
+mod single;
 mod ui;
 
 use eframe::egui;
@@ -39,14 +40,31 @@ fn work_area() -> egui::Rect {
     egui::Rect::from_min_max(egui::pos2(left as f32, top as f32), egui::pos2(right as f32, bottom as f32))
 }
 
+const TITLE: &str = "Virtual Joystick";
+
+/// The release build has no console, so a startup failure needs a window.
+fn error_box(text: &str) {
+    let (text, title) = (single::wide(text), single::wide(TITLE));
+    // SAFETY: both strings are NUL-terminated and outlive the call.
+    unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_ICONERROR) };
+}
+
 fn main() -> eframe::Result {
+    let _claim = match single::start(TITLE) {
+        single::Start::Only(claim) => claim,
+        single::Start::Shown => return Ok(()),
+        single::Start::Stuck => {
+            error_box("Virtual Joystick is already running, but its window does not answer.\nEnd it in Task Manager, then open it again.");
+            return Ok(());
+        }
+    };
     let path = config::default_path();
     let loaded = config::load(&path);
 
     let (position, size) = place(work_area());
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Virtual Joystick")
+            .with_title(TITLE)
             .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).expect("icon.png is valid"))
             .with_position(position)
             .with_inner_size(size)
@@ -54,16 +72,12 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     let result = eframe::run_native(
-        "Virtual Joystick",
+        TITLE,
         options,
         Box::new(move |cc| Ok(Box::new(ui::App::new(cc, loaded, path)))),
     );
     if let Err(e) = &result {
-        // The release build has no console, so a startup failure needs a window.
-        let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-        let (text, title) = (wide(&format!("Virtual Joystick could not start:\n{e}")), wide("Virtual Joystick"));
-        // SAFETY: both strings are NUL-terminated and outlive the call.
-        unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_ICONERROR) };
+        error_box(&format!("Virtual Joystick could not start:\n{e}"));
     }
     result
 }
