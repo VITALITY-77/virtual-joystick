@@ -241,19 +241,22 @@ def knob(studio):
 
 
 TURN = 480  # pictures for one turn, at 60 a second
-PAGE = (720, 540)
+PAGE = (720, 600)
 
 
 def spin(folder, part=0, of=1):
     """Leaves out pictures that are there already, so it can be stopped, and shared by several runs."""
     studio, folder = Studio(), Path(folder)
     folder.mkdir(exist_ok=True)
+    # Seen from the side the grips hang lower than the shoulder keys stand up: a taller picture,
+    # of which the page is the part a little below the middle.
+    w, h, top = PAGE[0], PAGE[1] + 60, 55
     for i in range(int(part), TURN, int(of)):
         file = folder / f"{i:03}.png"
         if not file.exists():
             turn = 2 * math.pi * i / TURN
-            light = studio.picture(*PAGE, 12, yaw=math.degrees(turn), pitch=TILT + 5 * math.sin(turn), view=np.array([1.0, 0.75]) * 735, lift=0.02, seed=i)
-            develop(light).save(file)
+            light = studio.picture(w, h, 12, yaw=math.degrees(turn), pitch=TILT + 5 * math.sin(turn), view=np.array([1.0, h / w]) * 735, lift=0.02, seed=i)
+            develop(light[top : top + PAGE[1]]).save(file)
 
 
 def stage():
