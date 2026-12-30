@@ -54,7 +54,7 @@ fn main() -> eframe::Result {
         single::Start::Only(claim) => claim,
         single::Start::Shown => return Ok(()),
         single::Start::Stuck => {
-            error_box("Virtual Joystick is already running, but its window does not answer.\nEnd it in Task Manager, then open it again.");
+            error_box("Virtual Joystick is already running, but its window cannot be opened from here.\nClick it in the taskbar. If it is not there, end it in Task Manager and open it again.");
             return Ok(());
         }
     };

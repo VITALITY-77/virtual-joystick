@@ -2,7 +2,7 @@
 //! pages and the footer. Laid out like a console controller-settings screen.
 
 use crate::config::{self, Binding, Config, Control, Loaded};
-use crate::engine::{Engine, Msg, Screen, Status};
+use crate::engine::{Engine, Link, Msg, Screen, Status};
 use crate::glass::Glass;
 use crate::{keys, padview};
 use eframe::egui::{
@@ -22,12 +22,12 @@ pub mod theme {
     pub const SURFACE_2: Color32 = Color32::from_rgba_unmultiplied_const(190, 215, 255, 34);
     pub const SURFACE_3: Color32 = Color32::from_rgba_unmultiplied_const(200, 225, 255, 56);
     /// Glass tints: panels with text, the footer's selected tab, a mode that is on, errors,
-    /// Panic and a refused key.
+    /// Stop and a refused key.
     pub const GLASS: Color32 = Color32::from_rgba_unmultiplied_const(8, 18, 44, 104);
     pub const GLASS_TAB: Color32 = Color32::from_rgba_unmultiplied_const(50, 96, 176, 130);
     pub const GLASS_ON: Color32 = Color32::from_rgba_unmultiplied_const(0, 106, 180, 200);
     pub const GLASS_BAD: Color32 = Color32::from_rgba_unmultiplied_const(74, 14, 32, 190);
-    pub const GLASS_PANIC: Color32 = Color32::from_rgba_unmultiplied_const(200, 26, 52, 190);
+    pub const GLASS_STOP: Color32 = Color32::from_rgba_unmultiplied_const(200, 26, 52, 190);
     pub const GLASS_WARN: Color32 = Color32::from_rgba_unmultiplied_const(50, 34, 10, 236);
     pub const TEXT: Color32 = Color32::from_rgb(236, 244, 255);
     pub const MUTED: Color32 = Color32::from_rgb(184, 210, 236);
@@ -456,31 +456,29 @@ impl App {
 
     // ---- sections --------------------------------------------------------
 
-    /// Status and connection on the left, Panic on the right.
+    /// Status and connection on the left, Stop on the right.
     fn corner_controls(&mut self, ui: &mut Ui, st: &Status, look: &Look) {
         ui.horizontal(|ui| {
-            if st.connected {
-                let who = st.user_index.map_or(String::new(), |i| format!(" - player {}", i + 1));
-                pill(ui, look, GOOD, &format!("Connected{who}"));
-                if pill_button(ui, look, None, RichText::new("Disconnect"), GLASS).clicked() {
-                    self.engine.send(Msg::Disconnect);
-                }
-            } else {
-                let (color, text) = match (st.driver_missing, st.retrying) {
-                    (true, _) => (BAD, "Driver not installed"),
-                    (_, true) => (WARN, "Reconnecting"),
-                    _ => (WARN, "Not connected"),
-                };
-                pill(ui, look, color, text);
-                if pill_button(ui, look, None, RichText::new("Connect"), GLASS).clicked() {
-                    self.engine.send(Msg::Connect);
-                }
+            let who = st.user_index.map_or(String::new(), |i| format!(" - player {}", i + 1));
+            let (color, text) = match st.link() {
+                Link::Connected => (GOOD, format!("Connected{who}")),
+                Link::NoDriver => (BAD, "Driver not installed".into()),
+                Link::Connecting => (WARN, "Connecting".into()),
+                Link::Unplugged => (WARN, "Not connected".into()),
+            };
+            pill(ui, look, color, &text);
+            let (label, msg) = match st.link() {
+                Link::Connected | Link::Connecting => ("Disconnect", Msg::Disconnect),
+                Link::NoDriver | Link::Unplugged => ("Connect", Msg::Connect),
+            };
+            if pill_button(ui, look, None, RichText::new(label), GLASS).clicked() {
+                self.engine.send(msg);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let tip = format!("Release everything and turn off keyboard mapping and automation ({})", self.cfg.panic_hotkey);
-                let text = RichText::new(format!("PANIC  {}", self.cfg.panic_hotkey)).color(Color32::WHITE);
-                if pill_button(ui, look, None, text, GLASS_PANIC).on_hover_text(tip).clicked() {
-                    self.engine.send(Msg::Panic);
+                let text = RichText::new(format!("STOP  {}", self.cfg.panic_hotkey)).color(Color32::WHITE);
+                if pill_button(ui, look, None, text, GLASS_STOP).on_hover_text(tip).clicked() {
+                    self.engine.send(Msg::Stop);
                 }
             });
         });
@@ -757,8 +755,14 @@ impl App {
                 });
             });
         });
-        if st.automation_on && !st.connected {
-            ui.colored_label(WARN, if st.retrying { "Automation is on, but the controller is gone. The app keeps trying to bring it back." } else { "Automation is on, but no controller is connected, so nothing is being sent." });
+        let problem = match st.link() {
+            Link::Connected => None,
+            Link::NoDriver => Some("the controller needs its driver first."),
+            Link::Connecting => Some("there is no controller right now. The app keeps trying."),
+            Link::Unplugged => Some("no controller is connected."),
+        };
+        if let Some(problem) = problem.filter(|_| st.automation_on) {
+            ui.colored_label(WARN, format!("Automation is on, but {problem} Nothing is being pressed."));
         }
         ui.add_space(4.0);
         let mut changed = false;
@@ -853,7 +857,7 @@ impl App {
                 ui.label(caption("Work in any window except administrator ones, also while this one is minimized."));
                 ui.add_space(4.0);
                 egui::Grid::new("hotkeys").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
-                    for (slot, label) in [(0, "Keyboard mapping on/off"), (1, "Automation on/off"), (2, "Panic: release everything")] {
+                    for (slot, label) in [(0, "Keyboard mapping on/off"), (1, "Automation on/off"), (2, "Stop everything")] {
                         let key = self.cfg.hotkeys()[slot].clone();
                         self.key_button(ui, Rebind::Hotkey(slot), &key);
                         ui.label(label);
@@ -880,7 +884,7 @@ impl App {
             card(ui, look, |ui| {
                 ui.label(title("About"));
                 ui.label(caption(&format!("Settings file: {}", self.path.display())));
-                ui.label(caption("Windows does not deliver keys to this app while an administrator (elevated) window has focus. Hotkeys, including Panic, then stop working until you leave that window; the on-screen Panic button always works. Run this app as administrator to match an elevated game."));
+                ui.label(caption("Windows does not deliver keys to this app while an administrator (elevated) window has focus. Hotkeys, including Stop, then do nothing until you leave that window; the Stop button in this window always works. Run this app as administrator to match an elevated game."));
                 ui.label(caption("The keyboard listener sees every key and keeps only its up/down state in memory; it acts on your bindings and hotkeys. Nothing you type is logged or saved."));
                 ui.label(caption(
                     "The controller is a normal, visible virtual pad (ViGEmBus). This app does not \
@@ -983,7 +987,7 @@ impl App {
                 if let Some(e) = &st.connect_error {
                     error_card(ui, look, |ui| {
                         ui.label(title("The controller could not be plugged in").color(BAD));
-                        ui.label(format!("The ViGEmBus driver answered: {e}. The app keeps trying. If this stays, restart Windows."));
+                        ui.label(format!("Reason: {e}. The app keeps trying. If this stays, restart Windows."));
                     });
                 }
                 if st.hook_failed {
@@ -1129,8 +1133,8 @@ mod tests {
         assert!(rx.try_iter().any(|m| matches!(m, Msg::SetKeyboard(true))));
         r.click("AUTOMATION: OFF   F9");
         assert!(rx.try_iter().any(|m| matches!(m, Msg::SetAutomation(true))));
-        r.click("PANIC  F10");
-        assert!(rx.try_iter().any(|m| matches!(m, Msg::Panic)));
+        r.click("STOP  F10");
+        assert!(rx.try_iter().any(|m| matches!(m, Msg::Stop)));
     }
 
     #[test]
@@ -1148,7 +1152,7 @@ mod tests {
         let mut r = Rig::new(Tab::Controller);
         let mut pill = |retrying| {
             let st = Status { retrying, ..Status::default() };
-            r.frame_with(&st, vec![]).iter().any(|(t, _)| t == "Reconnecting")
+            r.frame_with(&st, vec![]).iter().any(|(t, _)| t == "Connecting")
         };
         assert_eq!((pill(true), pill(false)), (true, false));
     }

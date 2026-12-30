@@ -80,6 +80,12 @@ pub struct AutoAction {
     pub id: u32,
 }
 
+impl AutoAction {
+    pub fn hold(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.hold_ms.into())
+    }
+}
+
 impl Default for AutoAction {
     fn default() -> Self {
         Self { control: Control::A, hold_ms: 80, min_secs: 30.0, max_secs: 90.0, random: true, enabled: true, id: 0 }
@@ -287,7 +293,7 @@ mod tests {
 
     #[test]
     fn a_settings_file_from_1_1_keeps_every_value() {
-        // Word for word what 1.1.0 wrote, with the settings it left out by hand-editing.
+        // A real file: written by 1.1.0, then shortened by hand to the settings that matter.
         let text = "# Virtual Joystick settings\n\nkeyboard_on_at_start = false\nps4_pad = true\n\n[[actions]]\n\
                     control = \"RightRight\"\nhold_ms = 3770\nmin_secs = 240.0\nmax_secs = 240.0\nrandom = false\nenabled = true\n";
         let mut c: Config = toml::from_str(text).unwrap();

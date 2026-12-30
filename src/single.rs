@@ -12,11 +12,12 @@ pub fn wide(s: &str) -> Vec<u16> {
 }
 
 /// Held for as long as this copy is the only one. Windows lets go of it even after a crash.
+/// Null when Windows could not make one: then nothing is held.
 pub struct Claim(HANDLE);
 
 impl Drop for Claim {
     fn drop(&mut self) {
-        // SAFETY: the handle is ours and closed once.
+        // SAFETY: the handle is ours and closed once; for a null one this does nothing.
         unsafe { CloseHandle(self.0) };
     }
 }
@@ -34,7 +35,8 @@ fn claim(name: &str) -> Option<Claim> {
     (error != ERROR_ALREADY_EXISTS).then_some(claim)
 }
 
-/// Brings the window of the other copy to the front. False when it has none.
+/// Brings the window of the other copy to the front. False when it has none, or when Windows
+/// does not let us open it: it is minimized and that copy runs as administrator.
 fn show(title: &str) -> bool {
     // The title alone would also match an Explorer window of a folder with that name.
     let (class, title) = (wide("Window Class"), wide(title)); // the class of every winit window
@@ -46,6 +48,9 @@ fn show(title: &str) -> bool {
         }
         if IsIconic(window) != 0 {
             ShowWindow(window, SW_RESTORE);
+            if IsIconic(window) != 0 {
+                return false;
+            }
         }
         SetForegroundWindow(window);
     }
@@ -57,15 +62,17 @@ pub enum Start {
     Only(Claim),
     /// Another copy is open, and its window is now in front.
     Shown,
-    /// Another copy runs, but it has no window.
+    /// Another copy runs, but its window cannot be opened from here.
     Stuck,
 }
 
-/// Like `claim`, but gives a copy that is closing a second to finish.
+/// Like `claim`, but gives a copy that is closing the time to finish: at most the 2 seconds
+/// it waits for its engine, and a bit.
 fn claim_soon(name: &str) -> Option<Claim> {
-    (0..20).find_map(|_| {
+    const STEP: Duration = Duration::from_millis(50);
+    (0..60).find_map(|_| {
         claim(name).or_else(|| {
-            std::thread::sleep(Duration::from_millis(50));
+            std::thread::sleep(STEP);
             None
         })
     })

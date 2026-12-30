@@ -379,7 +379,7 @@ mod tests {
             (&blurred, over_glass(SURFACE_3), &[TEXT, WARN]),
             (&blurred, GLASS_BAD, &[TEXT, BAD]),
             (&blurred, GLASS_WARN, &[TEXT, WARN]),
-            (&blurred, GLASS_PANIC.blend(SURFACE_2), &[Color32::WHITE]),
+            (&blurred, GLASS_STOP.blend(SURFACE_2), &[Color32::WHITE]),
             (&blurred, GLASS_ON.blend(SURFACE_2), &[Color32::WHITE]),
             (&blurred, GLASS_TAB, &[Color32::WHITE]),
         ] {

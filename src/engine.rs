@@ -1,11 +1,11 @@
 //! The engine: one thread that owns the virtual pad.
 //!
 //! It blocks on a channel and wakes for a message (key, UI change, the hook's
-//! twice-a-second resync), the next automation deadline, or the next try to plug
-//! in a controller that was lost. The final report is
+//! twice-a-second resync), the next automation deadline, a look at whether the
+//! controller is still there, or the next try to plug one in. The final report is
 //! the union of the on-screen pad, mapped keys and automation, so disabling a
 //! source releases whatever it held. Disconnect and exit send a neutral report
-//! and unplug the pad; panic releases everything but leaves it plugged in.
+//! and unplug the pad; stop releases everything but leaves it plugged in.
 
 use crate::config::{Config, Control};
 use crate::hook::Hook;
@@ -24,9 +24,11 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 
 const MAX_LOG: usize = 120;
 const FULL: f32 = 32767.0;
-/// The wait between tries to plug in a controller: doubles from the first to the second.
+/// The wait between tries to plug in a controller starts at RETRY_MIN and doubles up to RETRY_MAX.
 const RETRY_MIN: Duration = Duration::from_secs(1);
 const RETRY_MAX: Duration = Duration::from_secs(30);
+/// How often to look whether an idle controller is still there.
+const CHECK_EVERY: Duration = Duration::from_secs(5);
 
 /// Pad state set by the on-screen controller. Stick Y is positive when up.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -47,9 +49,9 @@ pub enum Msg {
     SetKeyboard(bool),
     SetAutomation(bool),
     /// The next key press is reported back as `Status::captured` instead of being
-    /// used. The panic key still panics; it is reported as Esc, which cancels.
+    /// used. The stop key still stops; it is reported as Esc, which cancels.
     Capture(bool),
-    Panic,
+    Stop,
     Connect,
     Disconnect,
     Note { level: &'static str, text: String },
@@ -66,6 +68,8 @@ pub struct Status {
     pub driver_missing: bool,
     /// Why the last try to plug the controller in failed.
     pub connect_error: Option<String>,
+    /// When everything was last stopped, so that the window can say so.
+    pub stopped: Option<Instant>,
     pub user_index: Option<u32>,
     pub keyboard_on: bool,
     pub automation_on: bool,
@@ -75,6 +79,28 @@ pub struct Status {
     pub output: Output,
     pub captured: Option<u32>,
     pub log: VecDeque<String>,
+}
+
+/// What the window says about the controller.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Link {
+    Connected,
+    NoDriver,
+    /// None yet, or it was lost; the engine keeps trying.
+    Connecting,
+    /// The user unplugged it.
+    Unplugged,
+}
+
+impl Status {
+    pub fn link(&self) -> Link {
+        match (self.connected, self.driver_missing, self.retrying) {
+            (true, ..) => Link::Connected,
+            (_, true, _) => Link::NoDriver,
+            (_, _, true) => Link::Connecting,
+            _ => Link::Unplugged,
+        }
+    }
 }
 
 pub struct Engine {
@@ -133,10 +159,19 @@ struct AutoRt {
     release: Option<Instant>,
 }
 
+/// The part of the status that changes on its own, to see whether the window needs to know.
+#[derive(Clone, Copy, PartialEq)]
+struct Published {
+    output: Output,
+    keyboard_on: bool,
+    automation_on: bool,
+    retrying: bool,
+}
+
 struct Core {
     cfg: Config,
     bindings: Vec<(u32, Control)>,
-    hotkeys: [Option<u32>; 3], // keyboard, automation, panic
+    hotkeys: [Option<u32>; 3], // keyboard, automation, stop
     pressed: [bool; 256],
     screen: Screen,
     keyboard_on: bool,
@@ -146,13 +181,16 @@ struct Core {
     pad: Option<Box<dyn Controller>>,
     /// When to plug in a controller. None: one is plugged in, or the user unplugged it.
     next_try: Option<Instant>,
-    /// Failed tries in a row.
+    /// Failed tries and losses since a controller last proved to work.
     failed: u32,
+    had_pad: bool,
+    /// When to look whether the controller is still there.
+    check_at: Instant,
     last_sent: Output,
     capture: bool,
     /// The key that was just captured: ignored until it is released.
     swallowed: Option<u32>,
-    published: Option<(Output, bool, bool, bool)>,
+    published: Option<Published>,
     touched: Cell<bool>,
     status: Arc<Mutex<Status>>,
     ctx: eframe::egui::Context,
@@ -256,6 +294,8 @@ impl Core {
             pad: None,
             next_try: Some(Instant::now()),
             failed: 0,
+            had_pad: false,
+            check_at: Instant::now(),
             last_sent: Output::default(),
             capture: false,
             swallowed: None,
@@ -373,7 +413,8 @@ impl Core {
     }
 
     fn next_deadline(&self) -> Option<Instant> {
-        self.auto.iter().flat_map(|r| [r.next, r.release]).chain([self.next_try]).flatten().min()
+        let check = self.pad.is_some().then_some(self.check_at);
+        self.auto.iter().flat_map(|r| [r.next, r.release]).chain([self.next_try, check]).flatten().min()
     }
 
     /// Returns true to shut down.
@@ -385,9 +426,8 @@ impl Core {
             Msg::SetKeyboard(on) => self.set_keyboard(on),
             Msg::SetAutomation(on) => self.set_automation(on),
             Msg::Capture(on) => self.capture = on,
-            Msg::Panic => self.panic(),
-            Msg::Connect if self.pad.is_none() => (self.next_try, self.failed) = (Some(Instant::now()), 0),
-            Msg::Connect => {}
+            Msg::Stop => self.stop(),
+            Msg::Connect => self.connect(),
             Msg::Disconnect => self.disconnect("Disconnected"),
             Msg::Note { level, text } => self.log(level, text),
             Msg::Resync => self.resync_keys(),
@@ -410,9 +450,9 @@ impl Core {
         }
         if self.capture {
             self.capture = false;
-            let panic = self.hotkeys[2] == Some(vk);
-            self.edit(|s| s.captured = Some(if panic { keys::ESC } else { vk }));
-            if !panic {
+            let stop = self.hotkeys[2] == Some(vk);
+            self.edit(|s| s.captured = Some(if stop { keys::ESC } else { vk }));
+            if !stop {
                 self.pressed[vk as usize] = false;
                 self.swallowed = Some(vk);
                 return;
@@ -421,7 +461,7 @@ impl Core {
         match self.hotkeys.iter().position(|h| *h == Some(vk)) {
             Some(0) => self.set_keyboard(!self.keyboard_on),
             Some(1) => self.set_automation(!self.automation_on),
-            Some(2) => self.panic(),
+            Some(2) => self.stop(),
             _ => {}
         }
     }
@@ -429,7 +469,7 @@ impl Core {
     /// Releases keys that are no longer down. Key-ups are lost while the PC is
     /// locked or on a secure desktop, which would otherwise leave keys "held". It
     /// never presses a key: that would make `on_key` drop the real press (even
-    /// Panic) as auto-repeat.
+    /// Stop) as auto-repeat.
     fn resync_keys(&mut self) {
         // SAFETY: GetAsyncKeyState has no preconditions.
         let is_down = |vk: usize| unsafe { GetAsyncKeyState(vk as i32) } < 0;
@@ -454,12 +494,13 @@ impl Core {
         }
     }
 
-    fn panic(&mut self) {
+    fn stop(&mut self) {
         self.keyboard_on = false;
         self.automation_on = false;
         self.screen = Screen::default();
         self.schedule_all(Instant::now());
-        self.log("WARN", "PANIC: keyboard mapping and automation off, controller released");
+        self.edit(|s| s.stopped = Some(Instant::now()));
+        self.log("INFO", "Everything stopped: keyboard mapping and automation off, controller released");
     }
 
     fn tick(&mut self, now: Instant) {
@@ -474,7 +515,7 @@ impl Core {
             }
             if rt.next.is_some_and(|at| now >= at) {
                 rt.next = None;
-                rt.release = Some(now + Duration::from_millis(u64::from(action.hold_ms)));
+                rt.release = Some(now + action.hold());
             }
         }
     }
@@ -499,49 +540,71 @@ impl Core {
         acc.finish()
     }
 
+    /// Plugs in a controller at once, unless there is one.
+    fn connect(&mut self) {
+        if self.pad.is_none() {
+            self.next_try = Some(Instant::now());
+            self.failed = 0;
+        }
+    }
+
     fn plug_in_if_due(&mut self, now: Instant) {
         if self.next_try.is_none_or(|at| now < at) {
             return;
         }
         self.next_try = None;
+        let started = Instant::now();
         let error = match (self.plug)(self.cfg.ps4_pad) {
-            Ok(pad) => {
-                self.failed = 0;
-                let index = pad.user_index();
-                self.pad = Some(pad);
-                self.last_sent = Output::default();
-                self.edit(|s| {
-                    s.connected = true;
-                    s.driver_missing = false;
-                    s.connect_error = None;
-                    s.user_index = index;
-                });
-                let who = index.map_or(String::new(), |i| format!(" (player {})", i + 1));
-                self.log("INFO", format!("Virtual {} controller connected{who}", self.cfg.pad_name()));
-                return;
-            }
-            Err(ConnectError::DriverMissing) => None,
-            Err(ConnectError::Other(e)) => Some(e),
+            Ok(pad) => return self.plugged_in(pad, now + started.elapsed()),
+            Err(e) => e,
+        };
+        let missing = matches!(error, ConnectError::DriverMissing);
+        let reason = match error {
+            ConnectError::DriverMissing => "the ViGEmBus driver is not running".into(),
+            ConnectError::Other(e) => e,
         };
         if self.failed == 0 {
             // Only the first of a row: hours of tries would push everything else out of the log.
-            self.log("ERROR", match &error {
-                None => "ViGEmBus driver not found. Install it; the controller then connects by itself".into(),
-                Some(e) => format!("Could not create the controller: {e}. Trying again until it works"),
-            });
+            self.log("ERROR", format!("Could not plug in a controller: {reason}. Trying again until it works"));
+        }
+        // A driver that worked a moment ago is restarting, not missing.
+        let never_there = missing && !self.had_pad;
+        self.edit(|s| {
+            s.driver_missing = never_there;
+            s.connect_error = (!never_there).then_some(reason);
+        });
+        self.next_try = Some(now + self.backoff());
+        self.failed += 1;
+    }
+
+    fn plugged_in(&mut self, pad: Box<dyn Controller>, now: Instant) {
+        let index = pad.user_index();
+        self.pad = Some(pad);
+        self.had_pad = true;
+        self.last_sent = Output::default();
+        self.check_at = now + CHECK_EVERY;
+        // A press that the loss cut short starts again, in full.
+        for (rt, action) in self.auto.iter_mut().zip(&self.cfg.actions) {
+            rt.release = rt.release.map(|_| now + action.hold());
         }
         self.edit(|s| {
-            s.connected = false;
-            s.driver_missing = error.is_none();
-            s.connect_error = error;
+            s.connected = true;
+            s.driver_missing = false;
+            s.connect_error = None;
+            s.user_index = index;
         });
-        self.next_try = Some(now + RETRY_MAX.min(RETRY_MIN * 2u32.pow(self.failed.min(8))));
-        self.failed += 1;
+        let who = index.map_or(String::new(), |i| format!(" (player {})", i + 1));
+        self.log("INFO", format!("Virtual {} controller connected{who}", self.cfg.pad_name()));
+    }
+
+    fn backoff(&self) -> Duration {
+        RETRY_MAX.min(RETRY_MIN * 2u32.pow(self.failed.min(5))) // 2^5 s is already past the maximum
     }
 
     /// Unplugs the controller, and stops trying to plug one in.
     fn disconnect(&mut self, reason: &str) {
         self.next_try = None;
+        self.edit(|s| s.connect_error = None);
         if let Some(mut pad) = self.pad.take() {
             let _ = pad.send(&Output::default()); // never leave anything held
             drop(pad); // unplugs the controller
@@ -558,42 +621,59 @@ impl Core {
         });
     }
 
-    fn send(&mut self, out: Output) -> Result<(), String> {
-        if let Some(pad) = self.pad.as_mut().filter(|_| out != self.last_sent) {
+    /// Sends a report that changed. An old one is sent again now and then, only to see whether
+    /// the controller is still there.
+    fn send(&mut self, out: Output, now: Instant) -> Result<(), String> {
+        let Some(pad) = self.pad.as_mut() else { return Ok(()) };
+        let check = now >= self.check_at;
+        if check || out != self.last_sent {
             pad.send(&out)?;
             self.last_sent = out;
+            self.check_at = now + CHECK_EVERY;
+            if check {
+                self.failed = 0;
+            }
         }
         Ok(())
     }
 
-    fn lose_pad(&mut self, error: &str, next_try: Instant) {
-        self.log("ERROR", format!("Lost the controller: {error}"));
+    /// The first new controller is tried at once: after sleep or a driver restart that often works.
+    fn lose_pad(&mut self, error: &str, now: Instant) {
+        self.next_try = Some(now);
+        if self.failed == 0 {
+            self.log("ERROR", format!("Lost the controller: {error}"));
+        } else {
+            self.next_try = Some(now + self.backoff());
+        }
+        self.failed += 1;
         self.pad = None;
-        self.next_try = Some(next_try);
         self.mark_disconnected();
     }
 
     /// Pushes the new report to the pad (only when it changed) and the status to the UI.
     fn publish(&mut self, now: Instant) {
         let out = self.compute();
-        if let Err(e) = self.send(out) {
-            // Usually sleep or a driver restart: a new one often works at once.
+        if let Err(e) = self.send(out, now) {
             self.lose_pad(&e, now);
             self.plug_in_if_due(now);
-            if let Err(e) = self.send(out) {
-                self.lose_pad(&e, now + RETRY_MIN);
+            if let Err(e) = self.send(out, now) {
+                self.lose_pad(&e, now);
             }
         }
-        let shown = if self.pad.is_some() { out } else { Output::default() };
-        let state = (shown, self.keyboard_on, self.automation_on, self.next_try.is_some());
+        let state = Published {
+            output: if self.pad.is_some() { out } else { Output::default() },
+            keyboard_on: self.keyboard_on,
+            automation_on: self.automation_on,
+            retrying: self.next_try.is_some(),
+        };
         // Skip the lock and the repaint for unrelated keystrokes in other apps.
         if self.touched.get() || self.published != Some(state) {
             self.published = Some(state);
             self.edit(|s| {
-                s.output = state.0;
-                s.keyboard_on = state.1;
-                s.automation_on = state.2;
-                s.retrying = state.3;
+                s.output = state.output;
+                s.keyboard_on = state.keyboard_on;
+                s.automation_on = state.automation_on;
+                s.retrying = state.retrying;
                 s.next = self.auto.iter().map(|rt| rt.next).collect();
             });
             self.touched.set(false);
@@ -750,7 +830,7 @@ mod tests {
     }
 
     #[test]
-    fn panic_key_works_during_a_rebind_and_releases_everything() {
+    fn stop_key_works_during_a_rebind_and_releases_everything() {
         let mut c = core_with(Config { actions: vec![crate::config::AutoAction::default()], ..Config::default() });
         c.set_automation(true);
         c.auto[0].release = Some(Instant::now());
@@ -761,7 +841,9 @@ mod tests {
         c.on_key(0x79, true); // F10
         assert!(!c.automation_on && !c.keyboard_on && !c.capture);
         assert_eq!(c.compute(), Output::default());
-        assert_eq!(c.status.lock().unwrap().captured, Some(keys::ESC));
+        let status = c.status.lock().unwrap();
+        assert_eq!(status.captured, Some(keys::ESC));
+        assert!(status.stopped.is_some(), "the window cannot say that it stopped");
     }
 
     #[test]
@@ -794,15 +876,17 @@ mod tests {
         /// Counts up to lose every controller plugged in so far.
         restarts: u32,
         tries: u32,
+        /// Whether each controller plugged in so far was a PS4 one.
+        types: Vec<bool>,
         sent: Vec<Output>,
     }
 
-    struct FakePad {
+    struct FakeController {
         driver: FakeDriver,
         born: u32,
     }
 
-    impl Controller for FakePad {
+    impl Controller for FakeController {
         fn user_index(&self) -> Option<u32> {
             None
         }
@@ -821,13 +905,16 @@ mod tests {
         /// An engine on this driver, with its controller plugged in if the driver allows it.
         fn engine(&self, cfg: Config) -> Core {
             let driver = self.clone();
-            let plug: Plug = Box::new(move |_| {
+            let plug: Plug = Box::new(move |ps4| {
                 let mut d = driver.0.lock().unwrap();
                 d.tries += 1;
                 match (d.missing, d.refuse) {
                     (true, _) => Err(ConnectError::DriverMissing),
                     (_, true) => Err(ConnectError::Other("busy".into())),
-                    _ => Ok(Box::new(FakePad { driver: driver.clone(), born: d.restarts })),
+                    _ => {
+                        d.types.push(ps4);
+                        Ok(Box::new(FakeController { driver: driver.clone(), born: d.restarts }))
+                    }
                 }
             });
             let mut c = Core::new(cfg, Arc::default(), eframe::egui::Context::default(), plug);
@@ -837,6 +924,11 @@ mod tests {
 
         fn edit(&self, f: impl FnOnce(&mut Fake)) {
             f(&mut self.0.lock().unwrap());
+        }
+
+        /// Whether a turn to the right arrived.
+        fn turned(&self) -> bool {
+            self.0.lock().unwrap().sent.iter().any(|o| o.rx == 32767)
         }
     }
 
@@ -878,7 +970,7 @@ mod tests {
         assert!(shown(&c).connected, "gave up");
         driver.edit(|d| d.sent.clear());
         pass(&mut c, now, 240);
-        assert!(driver.0.lock().unwrap().sent.iter().any(|o| o.rx == 32767), "no turn arrived");
+        assert!(driver.turned(), "no turn arrived");
     }
 
     #[test]
@@ -887,10 +979,9 @@ mod tests {
             let driver = FakeDriver::default();
             let mut c = driver.engine(cfg);
             let now = pass(&mut c, Instant::now(), 230);
-            assert!(driver.0.lock().unwrap().sent.is_empty(), "pressed before the wait was over");
+            assert!(!driver.turned(), "pressed before the wait was over");
             pass(&mut c, now, 20);
-            let turned = driver.0.lock().unwrap().sent.iter().any(|o| o.rx == 32767);
-            (shown(&c).automation_on, turned)
+            (shown(&c).automation_on, driver.turned())
         };
         assert_eq!(turns(Config { automation_on_at_start: true, ..turn_every_4_minutes() }), (true, true));
         assert_eq!(turns(turn_every_4_minutes()), (false, false));
@@ -919,7 +1010,7 @@ mod tests {
     }
 
     #[test]
-    fn hours_without_a_driver_do_not_fill_the_log() {
+    fn hours_of_failed_tries_do_not_fill_the_log() {
         let driver = FakeDriver::default();
         driver.edit(|d| d.refuse = true);
         let mut c = driver.engine(Config::default());
@@ -929,11 +1020,69 @@ mod tests {
     }
 
     #[test]
-    fn changing_the_type_while_waiting_plugs_in_the_new_type_only() {
+    fn changing_the_type_plugs_in_the_new_type() {
+        let ps4 = || Msg::SetConfig(Box::new(Config { ps4_pad: true, ..Config::default() }));
+        for waiting in [false, true] {
+            let driver = FakeDriver::default();
+            driver.edit(|d| d.refuse = waiting);
+            let mut c = driver.engine(Config::default());
+            c.handle(ps4());
+            driver.edit(|d| d.refuse = false);
+            pass(&mut c, Instant::now(), 5);
+            assert!(shown(&c).connected);
+            let types = driver.0.lock().unwrap().types.clone();
+            assert_eq!(types, if waiting { vec![true] } else { vec![false, true] });
+        }
+    }
+
+    #[test]
+    fn an_idle_controller_that_disappears_is_noticed_and_replaced() {
         let driver = FakeDriver::default();
         let mut c = driver.engine(Config::default());
-        c.handle(Msg::SetConfig(Box::new(Config { ps4_pad: true, ..Config::default() })));
-        c.step(Instant::now());
-        assert_eq!((shown(&c).connected, driver.0.lock().unwrap().tries), (true, 2));
+        driver.edit(|d| d.restarts = 1);
+        pass(&mut c, Instant::now(), 6);
+        assert_eq!((shown(&c).link(), driver.0.lock().unwrap().tries), (Link::Connected, 2));
+    }
+
+    #[test]
+    fn a_restarting_driver_is_not_called_missing_and_can_be_given_up() {
+        let driver = FakeDriver::default();
+        let mut c = driver.engine(Config::default());
+        driver.edit(|d| (d.restarts, d.missing) = (1, true));
+        let now = pass(&mut c, Instant::now(), 60);
+        assert_eq!(shown(&c).link(), Link::Connecting);
+        c.handle(Msg::Disconnect);
+        driver.edit(|d| d.missing = false);
+        pass(&mut c, now, 600);
+        assert_eq!((shown(&c).link(), shown(&c).connect_error), (Link::Unplugged, None));
+    }
+
+    #[test]
+    fn a_press_that_a_loss_cut_short_starts_again_in_full() {
+        let driver = FakeDriver::default();
+        let mut c = driver.engine(turn_every_4_minutes());
+        c.handle(Msg::SetAutomation(true));
+        let at = c.auto[0].next.unwrap();
+        c.step(at);
+        // Lost one second into the press; found by the check, or by the release at the latest.
+        driver.edit(|d| (d.restarts, d.sent) = (1, vec![]));
+        c.check_at = at + Duration::from_secs(1);
+        c.step(c.check_at);
+        assert!(driver.turned(), "the new controller does not hold the stick");
+        let release = c.auto[0].release.unwrap();
+        assert!(release >= at + Duration::from_millis(1000 + 3770), "only {:?} of the press left", release - at);
+    }
+
+    #[test]
+    fn a_controller_that_dies_at_once_every_time_is_not_plugged_in_without_end() {
+        let driver = FakeDriver::default();
+        let mut c = driver.engine(Config::default());
+        let mut now = Instant::now();
+        for _ in 0..600 {
+            driver.edit(|d| d.restarts += 1);
+            now = pass(&mut c, now, 1);
+        }
+        let tries = driver.0.lock().unwrap().tries;
+        assert!((10..60).contains(&tries), "{tries} tries in ten minutes");
     }
 }
