@@ -41,18 +41,34 @@ pub enum ConnectError {
     Other(String),
 }
 
+/// A controller that is plugged in. Dropping it unplugs it.
+pub trait Controller {
+    /// Which Xbox player it is, from 0. PS4 controllers have no number.
+    fn user_index(&self) -> Option<u32>;
+    fn send(&mut self, o: &Output) -> Result<(), String>;
+}
+
+/// Plugs in a controller; true asks for a PS4 one. The engine is handed this, so its tests
+/// can use a controller that fails on demand.
+pub type Plug = Box<dyn FnMut(bool) -> Result<Box<dyn Controller>, ConnectError> + Send>;
+
+/// The real thing: a controller made by the driver.
+pub fn driver() -> Plug {
+    Box::new(|ps4| Pad::connect(ps4).map(|pad| Box::new(pad) as Box<dyn Controller>))
+}
+
 enum Target {
     Xbox(Xbox360Wired<Client>),
     Ps4(DualShock4Wired<Client>),
 }
 
-pub struct Pad {
+struct Pad {
     target: Target,
-    pub user_index: Option<u32>,
+    user_index: Option<u32>,
 }
 
 impl Pad {
-    pub fn connect(ps4: bool) -> Result<Self, ConnectError> {
+    fn connect(ps4: bool) -> Result<Self, ConnectError> {
         let client = Client::connect().map_err(|e| match e {
             vigem_client::Error::BusNotFound => ConnectError::DriverMissing,
             other => ConnectError::Other(other.to_string()),
@@ -77,8 +93,14 @@ impl Pad {
         }
         Ok(pad)
     }
+}
 
-    pub fn send(&mut self, o: &Output) -> Result<(), String> {
+impl Controller for Pad {
+    fn user_index(&self) -> Option<u32> {
+        self.user_index
+    }
+
+    fn send(&mut self, o: &Output) -> Result<(), String> {
         retry_while_busy(|| match &mut self.target {
             Target::Xbox(target) => target.update(&XGamepad {
                 buttons: XButtons(o.buttons),
@@ -92,11 +114,6 @@ impl Pad {
             Target::Ps4(target) => target.update(&ps4_report(o)),
         })
         .map_err(|e| e.to_string())
-    }
-
-    /// Sends a neutral report (sticks centred, nothing pressed).
-    pub fn neutral(&mut self) {
-        let _ = self.send(&Output::default());
     }
 }
 

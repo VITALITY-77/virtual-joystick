@@ -284,6 +284,17 @@ mod tests {
     }
 
     #[test]
+    fn a_settings_file_from_1_1_keeps_every_value() {
+        // Word for word what 1.1.0 wrote, with the settings it left out by hand-editing.
+        let text = "# Virtual Joystick settings\n\nkeyboard_on_at_start = false\nps4_pad = true\n\n[[actions]]\n\
+                    control = \"RightRight\"\nhold_ms = 3770\nmin_secs = 240.0\nmax_secs = 240.0\nrandom = false\nenabled = true\n";
+        let mut c: Config = toml::from_str(text).unwrap();
+        c.sanitize();
+        let turn = AutoAction { control: Control::RightRight, hold_ms: 3770, min_secs: 240.0, max_secs: 240.0, random: false, enabled: true, id: 1 };
+        assert_eq!(c, Config { keyboard_on_at_start: false, ps4_pad: true, actions: vec![turn], ..Config::default() });
+    }
+
+    #[test]
     fn sanitize_repairs_bad_values() {
         let mut c = Config {
             keyboard_hotkey: "F9".into(),

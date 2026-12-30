@@ -9,7 +9,7 @@
 use crate::config::{Config, Control};
 use crate::hook::Hook;
 use crate::keys;
-use crate::pad::{self, ConnectError, Output, Pad};
+use crate::pad::{self, ConnectError, Controller, Output, Plug};
 use rand::Rng;
 use std::collections::VecDeque;
 use std::cell::Cell;
@@ -82,13 +82,13 @@ impl Engine {
     pub fn start(config: Config, ctx: eframe::egui::Context) -> Self {
         let (tx, rx) = mpsc::channel();
         let status = Arc::new(Mutex::new(Status::default()));
-        let core = Core::new(config, Arc::clone(&status), ctx);
+        let shared = Arc::clone(&status);
         let hook_tx = tx.clone();
         let (done_tx, done) = mpsc::channel();
         let handle = thread::Builder::new()
             .name("engine".into())
             .spawn(move || {
-                core.run(rx, hook_tx);
+                Core::new(config, shared, ctx, pad::driver()).run(rx, hook_tx);
                 let _ = done_tx.send(());
             })
             .ok();
@@ -136,7 +136,8 @@ struct Core {
     keyboard_on: bool,
     automation_on: bool,
     auto: Vec<AutoRt>,
-    pad: Option<Pad>,
+    plug: Plug,
+    pad: Option<Box<dyn Controller>>,
     last_sent: Output,
     capture: bool,
     /// The key that was just captured: ignored until it is released.
@@ -231,7 +232,7 @@ fn delay(a: &crate::config::AutoAction) -> Duration {
 }
 
 impl Core {
-    fn new(cfg: Config, status: Arc<Mutex<Status>>, ctx: eframe::egui::Context) -> Self {
+    fn new(cfg: Config, status: Arc<Mutex<Status>>, ctx: eframe::egui::Context, plug: Plug) -> Self {
         let mut core = Self {
             cfg: Config::default(),
             bindings: Vec::new(),
@@ -241,6 +242,7 @@ impl Core {
             keyboard_on: cfg.keyboard_on_at_start,
             automation_on: false,
             auto: Vec::new(),
+            plug,
             pad: None,
             last_sent: Output::default(),
             capture: false,
@@ -483,9 +485,9 @@ impl Core {
         if self.pad.is_some() {
             return;
         }
-        match Pad::connect(self.cfg.ps4_pad) {
+        match (self.plug)(self.cfg.ps4_pad) {
             Ok(pad) => {
-                let index = pad.user_index;
+                let index = pad.user_index();
                 self.pad = Some(pad);
                 self.last_sent = Output::default();
                 self.edit(|s| {
@@ -518,7 +520,7 @@ impl Core {
 
     fn disconnect(&mut self, reason: &str) {
         if let Some(mut pad) = self.pad.take() {
-            pad.neutral(); // never leave anything held
+            let _ = pad.send(&Output::default()); // never leave anything held
             drop(pad); // unplugs the controller
             self.mark_disconnected();
             self.log("INFO", format!("Controller removed ({reason})"));
@@ -629,7 +631,7 @@ mod tests {
     }
 
     fn core_with(cfg: Config) -> Core {
-        Core::new(cfg, Arc::new(Mutex::new(Status::default())), eframe::egui::Context::default())
+        Core::new(cfg, Arc::default(), eframe::egui::Context::default(), Box::new(|_| Err(ConnectError::DriverMissing)))
     }
 
     #[test]
