@@ -3,7 +3,7 @@
 
 use std::ptr::{null, null_mut};
 use std::time::Duration;
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, HANDLE};
+use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_ALREADY_EXISTS, HANDLE, HWND};
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE};
 
@@ -35,14 +35,20 @@ fn claim(name: &str) -> Option<Claim> {
     (error != ERROR_ALREADY_EXISTS).then_some(claim)
 }
 
+/// The window of this app, of this or another copy. Null when there is none.
+pub fn window(title: &str) -> HWND {
+    // The title alone would also match an Explorer window of a folder with that name.
+    let (class, title) = (wide("Window Class"), wide(title)); // the class of every winit window
+    // SAFETY: both strings are NUL-terminated and outlive the call.
+    unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) }
+}
+
 /// Brings the window of the other copy to the front. False when it has none, or when Windows
 /// does not let us open it: it is minimized and that copy runs as administrator.
 fn show(title: &str) -> bool {
-    // The title alone would also match an Explorer window of a folder with that name.
-    let (class, title) = (wide("Window Class"), wide(title)); // the class of every winit window
-    // SAFETY: both strings are NUL-terminated and outlive the call; a stale window handle is harmless.
+    let window = window(title);
+    // SAFETY: a stale window handle is harmless.
     unsafe {
-        let window = FindWindowW(class.as_ptr(), title.as_ptr());
         if window.is_null() {
             return false;
         }

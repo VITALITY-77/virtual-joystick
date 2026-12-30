@@ -2,7 +2,8 @@
 
     pip install mitsuba numpy pillow
     python render_model.py app                     pad.png and knob.png for the app
-    python render_model.py spin                    ../docs/controller-3d.webp
+    python render_model.py spin FOLDER [part of]   the turning controller, one picture per frame
+    python render_model.py join FOLDER             ... and ../docs/controller-3d.webp from them
     python render_model.py look OUT.png [yaw pitch [samples]]
     python render_model.py where                   where the keys are, for src/padview.rs
 
@@ -20,7 +21,7 @@ import tempfile
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 
 HERE = Path(__file__).parent
 ORIGIN, SIZE = np.array([187.0, 95.0]), np.array([650.0, 465.0])  # as in padview.rs
@@ -76,7 +77,8 @@ class Studio:
             if "baseColorTexture" in p:
                 colour = {"type": "bitmap", "filename": str(files[p["baseColorTexture"]["index"]]), "wrap_mode": "clamp"}
             # The clear lacquer on top decides how sharp the lamps are mirrored.
-            rough = 0.2 if "extensions" in m else p["roughnessFactor"]
+            coat = m.get("extensions", {}).get("KHR_materials_clearcoat")
+            rough = coat["clearcoatRoughnessFactor"] if coat else p["roughnessFactor"]
             look = {"type": "roughplastic", "int_ior": 1.5, "nonlinear": False, "diffuse_reflectance": colour}
             if p["metallicFactor"] > 0.5:
                 look = {"type": "roughconductor", "material": "Ag", "specular_reflectance": colour}
@@ -98,9 +100,9 @@ class Studio:
 
     def lamp(self, yaw, at, size, power):
         """A softbox: bright in the middle and dark at the rim. It goes around with the camera."""
-        n = 64
+        n = 128
         g = np.linspace(-1, 1, n)
-        edge = np.clip((1 - np.abs(g)) / 0.55, 0, 1)
+        edge = np.clip((1 - np.abs(g)) / SOFT, 0, 1)
         edge = edge * edge * (3 - 2 * edge)
         glow = np.repeat((edge[:, None] * edge[None, :] * power)[:, :, None], 3, 2).astype("f4")
         T = self.T()
@@ -181,14 +183,16 @@ class Studio:
         return np.array(names)[np.rint(np.array(self.mi.render(scene))[..., -1]).astype(int)]
 
 
-AIR = [0.16, 0.18, 0.22]  # the light from everywhere
+AIR = [0.045, 0.055, 0.075]  # the light from everywhere
+SOFT = 0.22  # the share of a lamp that fades out towards its rim: small, so the gloss looks wet
 # Place, half size and power. They stand outside the camera's view.
 LAMPS = [
-    ((0, 13, 10), (10, 2.6), 16.0),
-    ((-15, 1, 7), (1.3, 8), 20.0),
-    ((15, 1, 7), (1.3, 8), 20.0),
-    ((0, 9, -14), (9, 3), 14.0),
-    ((-7, 9, 28), (5, 5), 11.0),
+    ((0, 15, 9), (11, 2.2), 22.0),
+    ((-15, -3, 11), (0.9, 15), 26.0),
+    ((15, -3, 11), (0.9, 15), 26.0),
+    ((0, 9, -14), (9, 2), 26.0),
+    ((-9, 17, 21), (8, 6), 5.5),
+    ((12, 2, 26), (2, 7), 7.0),
 ]
 
 
@@ -236,17 +240,46 @@ def knob(studio):
     develop(light).save(HERE / "knob.png", optimize=True)
 
 
-def spin():
-    studio, frames = Studio(), []
-    count = 40
-    for i in range(count):
-        light = studio.picture(520, 400, 24, yaw=360 * i / count, pitch=TILT, view=SIZE * 1.13, lift=0.02, seed=i)
-        page = Image.new("RGBA", (520, 400), (10, 22, 44, 255))
-        page.alpha_composite(develop(light))
-        frames.append(page.convert("RGB"))
-        print(i + 1, "of", count, flush=True)
+TURN = 480  # pictures for one turn, at 60 a second
+PAGE = (720, 540)
+
+
+def spin(folder, part=0, of=1):
+    """Leaves out pictures that are there already, so it can be stopped, and shared by several runs."""
+    studio, folder = Studio(), Path(folder)
+    folder.mkdir(exist_ok=True)
+    for i in range(int(part), TURN, int(of)):
+        file = folder / f"{i:03}.png"
+        if not file.exists():
+            turn = 2 * math.pi * i / TURN
+            light = studio.picture(*PAGE, 12, yaw=math.degrees(turn), pitch=TILT + 5 * math.sin(turn), view=np.array([1.0, 0.75]) * 735, lift=0.02, seed=i)
+            develop(light).save(file)
+
+
+def stage():
+    """What the turning controller stands in front of: a dark card with a blue glow."""
+    w, h = PAGE
+    y, x = np.mgrid[0:h, 0:w]
+    glow = np.exp(-(((x / w - 0.5) / 0.34) ** 2 + ((y / h - 0.56) / 0.34) ** 2))[..., None]
+    c = np.array([5, 8, 18]) * (1 - glow) + np.array([14, 50, 112]) * glow
+    c = c + np.random.default_rng(2).uniform(0, 1, (h, w, 1))
+    mask = Image.new("L", (4 * w, 4 * h))
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, 4 * w - 1, 4 * h - 1), 4 * 28, fill=255)
+    card = Image.fromarray(c.astype("u1")).convert("RGBA")
+    card.putalpha(mask.resize(PAGE, Image.LANCZOS))
+    return card
+
+
+def join(folder):
+    card, frames = stage(), []
+    for file in sorted(Path(folder).glob("*.png")):
+        frames.append(card.copy())
+        frames[-1].alpha_composite(Image.open(file))
+    # 60 a second; the format counts in whole milliseconds.
+    times = [(17, 17, 16)[i % 3] for i in range(len(frames))]
     out = HERE.parent / "docs" / "controller-3d.webp"
-    frames[0].save(out, save_all=True, append_images=frames[1:], duration=100, loop=0, quality=80, method=6)
+    frames[0].save(out, save_all=True, append_images=frames[1:], duration=times, loop=0, quality=72, method=4)
+    print(len(frames), "pictures,", out.stat().st_size, "bytes")
 
 
 def where():
@@ -276,4 +309,4 @@ def look(out, yaw=0.0, pitch=TILT, samples=16):
 
 
 if __name__ == "__main__":
-    {"app": app, "spin": spin, "where": where, "look": look}[sys.argv[1]](*sys.argv[2:])
+    {"app": app, "spin": spin, "join": join, "where": where, "look": look}[sys.argv[1]](*sys.argv[2:])

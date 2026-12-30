@@ -1,9 +1,10 @@
 //! The window: the controller page (title, pad, labels, four panels), the other
 //! pages and the footer. Laid out like a console controller-settings screen.
 
+use crate::backdrop::{Backdrop, Moment, Pictures};
 use crate::config::{self, Binding, Config, Control, Loaded};
 use crate::engine::{Engine, Link, Msg, Screen, Status};
-use crate::glass::{beam, Flow, Glass};
+use crate::glass::{beam, Glass};
 use crate::{keys, padview};
 use eframe::egui::{
     self, pos2, vec2, Align, Color32, CornerRadius, FontFamily, FontId, Frame, Layout, Margin, Rect, RichText, Role, Sense, Stroke, Ui, Vec2, WidgetInfo,
@@ -23,7 +24,7 @@ pub mod theme {
     pub const SURFACE_3: Color32 = Color32::from_rgba_unmultiplied_const(200, 225, 255, 56);
     /// Glass tints: panels with text, the footer's selected tab, a mode that is on, errors,
     /// Stop and a refused key.
-    pub const GLASS: Color32 = Color32::from_rgba_unmultiplied_const(8, 18, 44, 104);
+    pub const GLASS: Color32 = Color32::from_rgba_unmultiplied_const(8, 18, 44, 118);
     pub const GLASS_TAB: Color32 = Color32::from_rgba_unmultiplied_const(50, 96, 176, 130);
     pub const GLASS_ON: Color32 = Color32::from_rgba_unmultiplied_const(0, 106, 180, 200);
     pub const GLASS_BAD: Color32 = Color32::from_rgba_unmultiplied_const(74, 14, 32, 190);
@@ -78,7 +79,13 @@ pub struct App {
     save_failed: Option<Instant>,
     can_save: bool,
     art: Option<padview::Art>,
-    glass: Option<Glass>,
+    backdrop: Option<Backdrop>,
+    /// The backdrop's pictures, once there are any.
+    pictures: Option<Pictures>,
+    /// Stands in for them if the graphics driver cannot draw the backdrop.
+    plain: Option<egui::TextureHandle>,
+    /// Follows the pointer softly, from -1 to 1 across the window.
+    view: Vec2,
     /// Seconds the backdrop has been moving. It stands still while nobody looks at it.
     time: f64,
     /// The frame before this one, while it moves.
@@ -164,7 +171,6 @@ fn apply_theme(ctx: &egui::Context) {
 /// The glass and the backdrop behind it at this moment: what every panel needs to paint itself.
 struct Look {
     glass: Glass,
-    flow: Flow,
     screen: Rect,
     /// Seconds, for the light around the modes that are on.
     time: f64,
@@ -172,7 +178,7 @@ struct Look {
 
 impl Look {
     fn panel(&self, rect: Rect, radius: f32, tint: Color32) -> egui::Shape {
-        self.glass.panel(&self.flow, rect, radius, tint)
+        self.glass.panel(rect, radius, tint)
     }
 
     /// Lays out `add`, then puts glass of that size behind it.
@@ -424,6 +430,7 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, loaded: Loaded, path: PathBuf) -> Self {
         apply_theme(&cc.egui_ctx);
         crate::hook::drop_raw_input();
+        crate::dark_title_bar();
         let Loaded { cfg, note, failed, can_save } = loaded;
         if cfg.always_on_top {
             cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
@@ -446,7 +453,10 @@ impl App {
             save_failed: None,
             can_save: true,
             art: None,
-            glass: None,
+            backdrop: None,
+            pictures: None,
+            plain: None,
+            view: Vec2::ZERO,
             time: 0.0,
             moved: None,
             motion: crate::animations_on(),
@@ -665,6 +675,9 @@ impl App {
         let panels_top = full.bottom() - panel_h - 6.0;
         let pad_rect = Rect::from_min_max(pos2(c - w * 0.23, full.top() + 104.0), pos2(c + w * 0.23, panels_top - 6.0));
 
+        // The controller floats in front of the backdrop: it leans the other way.
+        let floating = pad_rect.translate(self.view * vec2(-5.0, -3.0));
+
         // Side labels with faint lines towards the pad.
         let (lw, lh) = ((w * 0.225).min(290.0), 28.0);
         let step = pad_rect.height() / 4.0;
@@ -680,15 +693,15 @@ impl App {
             // Where the line meets the picture, from its centre in picture units.
             let k = (pad_rect.width() / padview::SIZE.x).min(pad_rect.height() / padview::SIZE.y);
             let (dx, dy) = [(216.0, -186.0), (240.0, -164.0), (262.0, -131.0)][i];
-            ui.painter().line_segment([pos2(left.right() + 6.0, y), pad_rect.center() + vec2(-dx, dy) * k], line);
-            ui.painter().line_segment([pos2(right.left() - 6.0, y), pad_rect.center() + vec2(dx, dy) * k], line);
+            ui.painter().line_segment([pos2(left.right() + 6.0, y), floating.center() + vec2(-dx, dy) * k], line);
+            ui.painter().line_segment([pos2(right.left() - 6.0, y), floating.center() + vec2(dx, dy) * k], line);
             self.control_label(ui, left, l, lt, None, false);
             self.control_label(ui, right, r, rt, None, true);
         }
 
         let ctx = ui.ctx().clone();
         let art = self.art.get_or_insert_with(|| padview::Art::load(&ctx));
-        let wanted = padview::show(ui, art, pad_rect, &st.output);
+        let wanted = padview::show(ui, art, floating, &st.output);
         if wanted != self.screen {
             self.screen = wanted;
             self.engine.send(Msg::Screen(wanted));
@@ -1063,7 +1076,7 @@ fn symbol(p: &egui::Painter, control: Control, c: egui::Pos2, color: Color32) {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let st = self.engine.snapshot();
         self.save_if_idle(&ctx);
@@ -1073,6 +1086,7 @@ impl eframe::App for App {
             ctx.request_repaint_after(wait);
         }
         self.keep_moving(&ctx);
+        self.draw_backdrop(&ctx, frame);
         self.draw(ui, &st);
     }
 }
@@ -1080,23 +1094,61 @@ impl eframe::App for App {
 impl App {
     /// Moves the backdrop, but only in the window in front: a game must not lose any speed to it.
     fn keep_moving(&mut self, ctx: &egui::Context) {
-        /// It is slow, so half the pictures that a screen can show are enough.
-        const FRAME: Duration = Duration::from_millis(33);
         let seen = ctx.input(|i| i.focused && i.viewport().minimized != Some(true));
         let before = self.moved.take();
-        if seen && self.motion {
-            self.time += before.map_or(0.0, |at| at.elapsed().as_secs_f64().min(0.1));
-            self.moved = Some(Instant::now());
-            ctx.request_repaint_after(FRAME);
+        // Not more often than the screen shows a new picture.
+        let paced = !seen || crate::next_picture();
+        if !seen || !self.motion {
+            return;
         }
+        let secs = before.map_or(0.0, |at| at.elapsed().as_secs_f32().min(0.1));
+        self.time += f64::from(secs);
+        self.moved = Some(Instant::now());
+        ctx.request_repaint_after(if paced { Duration::ZERO } else { Duration::from_millis(16) });
+        // The view leans towards the pointer. While something is held it rests, or a stick would
+        // slide away under the mouse.
+        let (pointer, held, screen) = ctx.input(|i| (i.pointer.latest_pos(), i.pointer.any_down(), i.viewport_rect()));
+        if !held {
+            let to = pointer.map_or(Vec2::ZERO, |at| (2.0 * (at - screen.center()) / screen.size()).clamp(Vec2::splat(-1.0), Vec2::splat(1.0)));
+            self.view += (to - self.view) * (1.0 - (-secs / 0.25).exp());
+        }
+    }
+
+    /// Lets the graphics chip draw the backdrop for this frame.
+    fn draw_backdrop(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if self.pictures.is_none() {
+            let made = frame.gl().map_or_else(|| Err("no OpenGL".into()), Backdrop::new);
+            match made {
+                Ok(backdrop) => {
+                    let [sharp, blurred] = backdrop.textures().map(|t| frame.register_native_glow_texture(t));
+                    self.pictures = Some(Pictures { sharp, blurred });
+                    self.backdrop = Some(backdrop);
+                }
+                Err(e) => {
+                    self.engine.send(Msg::Note { level: "WARN", text: format!("The moving background does not work on this PC: {e}") });
+                    self.pictures = Some(self.plain_pictures(ctx));
+                }
+            }
+        }
+        let stage = ctx.animate_bool_with_time(egui::Id::unique("stage"), self.tab == Tab::Controller, 0.4);
+        if let Some(backdrop) = &mut self.backdrop {
+            let size = ctx.viewport_rect().size() * ctx.pixels_per_point();
+            backdrop.draw(Moment { size: [size.x.round() as i32, size.y.round() as i32], time: self.time, view: self.view * 0.018, stage });
+        }
+    }
+
+    /// One dark colour in place of the backdrop.
+    fn plain_pictures(&mut self, ctx: &egui::Context) -> Pictures {
+        let plain = self.plain.get_or_insert_with(|| ctx.load_texture("plain", egui::ColorImage::filled([1, 1], BG), egui::TextureOptions::LINEAR));
+        Pictures { sharp: plain.id(), blurred: plain.id() }
     }
 
     fn draw(&mut self, ui: &mut Ui, st: &Status) {
         let ctx = ui.ctx().clone();
         let screen = ctx.viewport_rect();
-        let glass = self.glass.get_or_insert_with(|| Glass::load(&ctx)).clone();
-        let look = &Look { glass, flow: Flow::new(screen, self.time), screen, time: self.time };
-        ui.painter().add(look.glass.backdrop(&look.flow));
+        let pictures = self.pictures.unwrap_or_else(|| self.plain_pictures(&ctx));
+        let look = &Look { glass: Glass { pictures, screen }, screen, time: self.time };
+        ui.painter().add(look.glass.backdrop());
         if let Some(at) = st.stopped {
             stopped_message(&ctx, screen, at.elapsed().as_secs_f32(), self.motion);
         }

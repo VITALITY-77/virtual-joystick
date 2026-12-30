@@ -1,45 +1,12 @@
-//! Glass panels: a painted backdrop that slowly flows, and panels that show it blurred, with a
-//! clear rim that bends it like the edge of a lens and catches the light on two sides.
+//! Glass panels: they show the backdrop blurred, with a clear rim that bends it like the edge
+//! of a lens and catches the light on two sides.
 
-use std::f32::consts::{FRAC_1_SQRT_2, FRAC_PI_2, TAU};
-use std::sync::OnceLock;
+use std::f32::consts::FRAC_PI_2;
 
 use eframe::egui::epaint::{Vertex, WHITE_UV};
-use eframe::egui::{
-    lerp, pos2, vec2, Color32, ColorImage, Context, ImageData, Mesh, Pos2, Rect, Shadow, Shape,
-    TextureHandle, TextureId, TextureOptions, Vec2,
-};
+use eframe::egui::{lerp, pos2, vec2, Color32, Mesh, Pos2, Rect, Shadow, Shape, TextureId, Vec2};
 
-/// Red, green and blue, 0 to 255.
-type Rgb = [f32; 3];
-
-// The backdrop picture. All sizes are in picture pixels (about 2 points each in the window).
-const WIDTH: usize = 590;
-const HEIGHT: usize = 340;
-const BASE: Rgb = [6.0, 16.0, 32.0];
-/// Soft lights: centre x, centre y, radius, added colour.
-const GLOWS: [(f32, f32, f32, Rgb); 6] = [
-    (70.0, 20.0, 300.0, [0.0, 36.0, 64.0]),
-    (520.0, 10.0, 260.0, [14.0, 26.0, 84.0]),
-    (560.0, 330.0, 280.0, [66.0, 10.0, 84.0]),
-    (40.0, 340.0, 250.0, [26.0, 14.0, 92.0]),
-    (300.0, 350.0, 230.0, [0.0, 34.0, 60.0]),
-    (300.0, 150.0, 280.0, [6.0, 11.0, 46.0]),
-];
-/// Slanted light streaks: height at the left edge, half width.
-const STREAKS: [(f32, f32); 2] = [(215.0, 60.0), (395.0, 36.0)];
-const STREAK_COLOR: Rgb = [6.0, 12.0, 28.0];
-/// Triangle, circle, cross and square: centre x, centre y, size.
-const SYMBOLS: [(f32, f32, f32); 4] =
-    [(92.0, 96.0, 72.0), (505.0, 250.0, 62.0), (498.0, 78.0, 58.0), (88.0, 262.0, 48.0)];
-const SYMBOL_COLOR: Rgb = [15.0, 20.0, 44.0];
-/// Half the line width of the symbols.
-const SYMBOL_LINE: f32 = 4.5;
-
-/// Blur strength: the box radius of each of the three blur passes.
-const BLUR: usize = 6;
-/// How much livelier the blurred picture is than the sharp one.
-const BLUR_GAIN: f32 = 1.2;
+use crate::backdrop::Pictures;
 
 // The glass. Distances are in points.
 /// Width of the clear rim that bends the backdrop. Text starts further in.
@@ -61,20 +28,7 @@ const FAR_SIDE: f32 = 0.6;
 const SHADOW_ALPHA: u8 = 80;
 const SHADOW_BLUR: f32 = 24.0;
 
-// The flow. Lengths are shares of the window, speeds are turns per second.
-/// Waves that push the picture around: direction, speed, and how far they push.
-const WAVES: [(Vec2, f32, Vec2); 4] = [
-    (vec2(0.15, 0.4), 0.055, vec2(0.028, 0.0)),
-    (vec2(-0.3, 0.7), -0.035, vec2(0.012, 0.0)),
-    (vec2(0.35, -0.2), 0.045, vec2(0.0, 0.034)),
-    (vec2(0.6, 0.3), 0.030, vec2(0.0, 0.014)),
-];
-/// Part of the picture that is never shown at rest, so that the waves do not reach its edge.
-const MARGIN: f32 = 0.05;
-/// How much the light of each colour rises and falls, and a wave for each.
-const DIM: f32 = 0.3;
-const LIGHTS: [(Vec2, f32); 3] = [(vec2(0.5, 0.35), 0.040), (vec2(-0.45, 0.5), 0.031), (vec2(0.3, -0.6), 0.023)];
-/// Distance in points between the places where the flow is worked out.
+/// The longest straight piece of an outline, so that the light along it can change.
 const CELL: f32 = 40.0;
 
 /// The colours of the light that runs around a mode that is on.
@@ -84,102 +38,32 @@ const BEAM: [Color32; 3] =
 const BEAM_LENGTH: f32 = 0.34;
 const BEAM_SPEED: f64 = 0.28;
 
-/// The backdrop as it stands at one moment: the same for the window and for every panel on it.
-/// It is worked out at the corners of square cells; between them it changes evenly.
-pub struct Flow {
-    screen: Rect,
-    /// Cells from left to right and from top to bottom.
-    cells: [usize; 2],
-    /// Row by row: the place of the backdrop picture that is seen there (x, y), and how much of
-    /// its light (red, green, blue). All from 0 to 1.
-    corners: Vec<[f32; 5]>,
-}
-
-impl Flow {
-    /// `time` is in seconds.
-    pub fn new(screen: Rect, time: f64) -> Self {
-        if !screen.is_finite() || !screen.is_positive() {
-            return Self { screen: Rect::NOTHING, cells: [0, 0], corners: Vec::new() };
-        }
-        // Whole turns are dropped first: after days, f32 would be too coarse for them.
-        let turned = |speed: f32| (time * f64::from(speed)).fract() as f32;
-        let wave = |at: Vec2, wave: Vec2, turned: f32| (TAU * (at.dot(wave) + turned)).sin();
-        let waves = WAVES.map(|(along, speed, push)| (along, turned(speed), push));
-        let lights = LIGHTS.map(|(along, speed)| (along, turned(speed)));
-
-        let cells = (screen.size() / CELL).ceil().clamp(Vec2::splat(1.0), Vec2::splat(200.0));
-        let cells = [cells.x as usize, cells.y as usize];
-        let mut corners = Vec::with_capacity((cells[0] + 1) * (cells[1] + 1));
-        for y in 0..=cells[1] {
-            for x in 0..=cells[0] {
-                let at = vec2(x as f32 / cells[0] as f32, y as f32 / cells[1] as f32);
-                let mut from = Vec2::splat(MARGIN) + at * (1.0 - 2.0 * MARGIN);
-                for (along, turned, push) in waves {
-                    from += push * wave(at, along, turned);
-                }
-                // Light is only taken away, so text that is readable on the picture stays readable.
-                let [r, g, b] = lights.map(|(along, turned)| 1.0 - DIM * (0.5 + 0.5 * wave(at, along, turned)));
-                corners.push([from.x.clamp(0.0, 1.0), from.y.clamp(0.0, 1.0), r, g, b]);
-            }
-        }
-        Self { screen, cells, corners }
-    }
-
-    /// The place of the backdrop picture that is seen at a point, and the light on it.
-    fn at(&self, pos: Pos2) -> (Pos2, Color32) {
-        let at = (pos - self.screen.min) / self.screen.size() * vec2(self.cells[0] as f32, self.cells[1] as f32);
-        let (x, y) = ((at.x.max(0.0) as usize).min(self.cells[0] - 1), (at.y.max(0.0) as usize).min(self.cells[1] - 1));
-        let (tx, ty) = ((at.x - x as f32).clamp(0.0, 1.0), (at.y - y as f32).clamp(0.0, 1.0));
-        let i = y * (self.cells[0] + 1) + x;
-        let below = i + self.cells[0] + 1;
-        let row = |i: usize, n: usize| lerp(self.corners[i][n]..=self.corners[i + 1][n], tx);
-        Self::seen(std::array::from_fn(|n| lerp(row(i, n)..=row(below, n), ty)))
-    }
-
-    fn seen([x, y, r, g, b]: [f32; 5]) -> (Pos2, Color32) {
-        let [r, g, b] = [r, g, b].map(|light| (255.0 * light) as u8);
-        (pos2(x, y), Color32::from_rgb(r, g, b))
-    }
-}
-
-/// The two pictures of the backdrop. Cloning only copies the handles.
-#[derive(Clone)]
+/// The backdrop in the window, and the glass on it.
+#[derive(Clone, Copy)]
 pub struct Glass {
-    sharp: TextureHandle,
-    blurred: TextureHandle,
+    pub pictures: Pictures,
+    pub screen: Rect,
 }
 
 impl Glass {
-    pub fn load(ctx: &Context) -> Self {
-        static PICTURES: OnceLock<[ImageData; 2]> = OnceLock::new();
-        let [sharp, blurred] = PICTURES.get_or_init(pictures);
-        Self {
-            sharp: ctx.load_texture("backdrop", sharp.clone(), TextureOptions::LINEAR),
-            blurred: ctx.load_texture("backdrop-blurred", blurred.clone(), TextureOptions::LINEAR),
-        }
+    /// The place of the backdrop pictures that is seen at a point.
+    fn at(&self, pos: Pos2) -> Pos2 {
+        let at = (pos - self.screen.min) / self.screen.size();
+        pos2(at.x.clamp(0.0, 1.0), at.y.clamp(0.0, 1.0))
     }
 
     /// The sharp backdrop, filling the window.
-    pub fn backdrop(&self, flow: &Flow) -> Shape {
-        let mut mesh = Mesh::with_texture(self.sharp.id());
-        let [columns, rows] = flow.cells;
-        for (i, corner) in flow.corners.iter().enumerate() {
-            let (x, y) = (i % (columns + 1), i / (columns + 1));
-            let pos = flow.screen.min + flow.screen.size() * vec2(x as f32 / columns as f32, y as f32 / rows as f32);
-            let (uv, color) = Flow::seen(*corner);
-            mesh.vertices.push(Vertex { pos, uv, color });
-            if x < columns && y < rows {
-                let (a, c) = (i as u32, (i + columns + 1) as u32);
-                mesh.add_triangle(a, a + 1, c);
-                mesh.add_triangle(a + 1, c + 1, c);
-            }
+    pub fn backdrop(&self) -> Shape {
+        if !self.screen.is_finite() || !self.screen.is_positive() {
+            return Shape::Noop;
         }
-        Shape::from(mesh)
+        let whole = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+        Shape::image(self.pictures.sharp, self.screen, whole, Color32::WHITE)
     }
 
-    /// One glass panel over that backdrop. `flow` must be the one given to `backdrop`.
-    pub fn panel(&self, flow: &Flow, rect: Rect, radius: f32, tint: Color32) -> Shape {
-        let screen = flow.screen;
+    /// One glass panel over that backdrop.
+    pub fn panel(&self, rect: Rect, radius: f32, tint: Color32) -> Shape {
+        let screen = self.screen;
         let finite = screen.is_finite() && rect.is_finite();
         let half = rect.width().min(rect.height()) / 2.0;
         if !finite || !screen.is_positive() || half < 0.5 {
@@ -210,20 +94,14 @@ impl Glass {
         };
 
         // Near the edge the backdrop is read from further inside, like through a lens.
-        let lens = |pos: Pos2, out: Vec2, inset: f32| flow.at(pos - out * (BEND * rim / RIM * nearness(inset, rim)));
-        // The middle is covered with points too, or the flow would not be followed there.
-        let mut whole = insets.clone();
-        let more = ((half - rim) / CELL).ceil().max(1.0) as u16;
-        whole.extend((1..=more).map(|i| rim + (half - rim) * f32::from(i) / f32::from(more)));
-        let body = rings(self.blurred.id(), rect, radius, &whole, Middle::Closed, |pos, out, inset, _| {
-            let (uv, light) = lens(pos, out, inset);
-            (uv, if inset < 0.0 { Color32::TRANSPARENT } else { light })
+        let lens = |pos: Pos2, out: Vec2, inset: f32| self.at(pos - out * (BEND * rim / RIM * nearness(inset, rim)));
+        let body = rings(self.pictures.blurred, rect, radius, &insets, Middle::Filled, |pos, out, inset, _| {
+            (lens(pos, out, inset), if inset < 0.0 { Color32::TRANSPARENT } else { Color32::WHITE })
         });
         // The rim is clear: there the sharp backdrop shows, or the bend would be blurred away.
-        let edge = rings(self.sharp.id(), rect, radius, &insets, Middle::Open, |pos, out, inset, _| {
+        let edge = rings(self.pictures.sharp, rect, radius, &insets, Middle::Open, |pos, out, inset, _| {
             let clear = if inset < 0.0 { 0.0 } else { (2.0 - 2.0 * inset / rim).clamp(0.0, 1.0) };
-            let (uv, light) = lens(pos, out, inset);
-            (uv, light.gamma_multiply(clear))
+            (lens(pos, out, inset), Color32::WHITE.gamma_multiply(clear))
         });
 
         // The tint, with a glow inside the edges that catch the light.
@@ -285,8 +163,6 @@ enum Middle {
     Open,
     /// Filled in one piece.
     Filled,
-    /// The rings go on until they meet.
-    Closed,
 }
 
 /// A mesh of rounded-rect rings, one inside the other, at growing `insets` from the edge
@@ -356,96 +232,6 @@ fn rings(
     Shape::from(mesh)
 }
 
-/// Paints the backdrop: the sharp picture and its blurred copy.
-fn pictures() -> [ImageData; 2] {
-    let mut sharp = Vec::with_capacity(WIDTH * HEIGHT);
-    for y in 0..HEIGHT {
-        for x in 0..WIDTH {
-            sharp.push(backdrop_color(x as f32, y as f32));
-        }
-    }
-    let mut blurred = sharp.clone();
-    for _ in 0..3 {
-        blurred = blur_rows(&blur_rows(&blurred, WIDTH), HEIGHT);
-    }
-    for (value, base) in blurred.iter_mut().flatten().zip(BASE.into_iter().cycle()) {
-        *value = base + (*value - base) * BLUR_GAIN;
-    }
-    [to_image(&sharp), to_image(&blurred)]
-}
-
-fn backdrop_color(x: f32, y: f32) -> Rgb {
-    let mut color = BASE;
-    for (cx, cy, radius, glow) in GLOWS {
-        let far = ((x - cx).powi(2) + (y - cy).powi(2)) / (radius * radius);
-        add(&mut color, glow, (1.0 - far).max(0.0).powi(2));
-    }
-    for (height, half_width) in STREAKS {
-        let far = (x * 0.45 + y - height).abs() / half_width;
-        add(&mut color, STREAK_COLOR, (1.0 - far).max(0.0).powi(2));
-    }
-    for (kind, (cx, cy, size)) in SYMBOLS.into_iter().enumerate() {
-        let (dx, dy) = (x - cx, y - cy);
-        if dx.abs().max(dy.abs()) < size + 2.0 * SYMBOL_LINE {
-            let line = SYMBOL_LINE - symbol_distance(kind, dx, dy, size);
-            add(&mut color, SYMBOL_COLOR, line.clamp(0.0, 1.0));
-        }
-    }
-    color
-}
-
-/// Distance from a point to the outline of a symbol centred on 0,0 (order as in `SYMBOLS`).
-fn symbol_distance(kind: usize, x: f32, y: f32, size: f32) -> f32 {
-    match kind {
-        0 => (y.max(x.abs() * 0.866 - y * 0.5) - size / 2.0).abs(),
-        1 => (x.hypot(y) - size).abs(),
-        2 => {
-            let (a, b) = ((x + y).abs() * FRAC_1_SQRT_2, (x - y).abs() * FRAC_1_SQRT_2);
-            (a.max(b) - size).max(0.0).hypot(a.min(b))
-        }
-        _ => (x.abs().max(y.abs()) - size).abs(),
-    }
-}
-
-fn add(sum: &mut Rgb, color: Rgb, share: f32) {
-    for (value, extra) in sum.iter_mut().zip(color) {
-        *value += extra * share;
-    }
-}
-
-/// Blurs the rows of a picture and returns it turned on its side, so that a second call
-/// blurs the columns and turns it back.
-fn blur_rows(pixels: &[Rgb], width: usize) -> Vec<Rgb> {
-    let height = pixels.len() / width;
-    let share = 1.0 / (2 * BLUR + 1) as f32;
-    let mut turned = vec![[0.0; 3]; pixels.len()];
-    for (y, row) in pixels.chunks_exact(width).enumerate() {
-        // A running sum of the pixels around x; the edge pixels repeat outwards.
-        let mut sum = row[0].map(|value| value * (BLUR + 1) as f32);
-        for ahead in 1..=BLUR {
-            add(&mut sum, row[ahead.min(width - 1)], 1.0);
-        }
-        for x in 0..width {
-            turned[x * height + y] = sum.map(|value| value * share);
-            add(&mut sum, row[(x + BLUR + 1).min(width - 1)], 1.0);
-            add(&mut sum, row[x.saturating_sub(BLUR)], -1.0);
-        }
-    }
-    turned
-}
-
-/// Rounds to 8-bit colours, with a fine fixed pattern that hides colour steps.
-fn to_image(pixels: &[Rgb]) -> ImageData {
-    let to_color = |(i, color): (usize, &Rgb)| {
-        let (x, y) = ((i % WIDTH) as f32, (i / WIDTH) as f32);
-        let dither = (x * 0.754_877_7 + y * 0.569_840_3).fract();
-        let [r, g, b] = color.map(|value| (value + dither) as u8);
-        Color32::from_rgb(r, g, b)
-    };
-    let pixels = pixels.iter().enumerate().map(to_color).collect();
-    ColorImage::new([WIDTH, HEIGHT], pixels).into()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -458,10 +244,13 @@ mod tests {
         }
     }
 
+    fn glass(screen: Rect) -> Glass {
+        Glass { pictures: Pictures { sharp: TextureId::User(1), blurred: TextureId::User(2) }, screen }
+    }
+
     #[test]
     fn meshes_are_sound_for_any_rect() {
-        let glass = Glass::load(&Context::default());
-        let flow = Flow::new(Rect::from_min_size(pos2(0.0, 0.0), vec2(1180.0, 680.0)), 1234.5);
+        let glass = glass(Rect::from_min_size(pos2(0.0, 0.0), vec2(1180.0, 680.0)));
         // Left, top, width, height, and whether the panel is large enough to be drawn.
         let cases = [
             (100.0, 80.0, 300.0, 200.0, true),
@@ -478,10 +267,10 @@ mod tests {
             let rect = Rect::from_min_size(pos2(x, y), vec2(width, height));
             for radius in [0.0, 12.0, 99.0] {
                 let tint = Color32::from_rgba_unmultiplied(6, 18, 34, 140);
-                let found = meshes(glass.panel(&flow, rect, radius, tint));
+                let found = meshes(glass.panel(rect, radius, tint));
                 assert_eq!(found.len(), if drawn { 4 } else { 0 }, "{rect:?}");
                 if drawn {
-                    assert_eq!(found[0].texture_id, glass.blurred.id());
+                    assert_eq!(found[0].texture_id, glass.pictures.blurred);
                 }
                 for mesh in found {
                     assert!(mesh.is_valid());
@@ -506,25 +295,33 @@ mod tests {
 
     #[test]
     fn text_is_readable_everywhere_on_the_backdrop() {
+        use crate::backdrop::TEXT_LIGHT;
         use crate::ui::theme::*;
-        let [sharp, blurred] = pictures();
+        // The brightest colours that the backdrop can have: grey, cyan, blue and violet. The
+        // blurred copy is a little livelier.
+        let brightest = |light: f32| {
+            [[1.0, 1.0, 1.0], [0.1, 0.8, 1.0], [0.05, 0.3, 1.0], [0.4, 0.3, 1.0]].map(|[r, g, b]| {
+                let k = light / (0.2126 * r + 0.7152 * g + 0.0722 * b);
+                Color32::from(eframe::egui::Rgba::from_rgb((r * k).min(1.0), (g * k).min(1.0), (b * k).min(1.0)))
+            })
+        };
+        let (sharp, blurred) = (brightest(TEXT_LIGHT), brightest(TEXT_LIGHT * 1.15));
         let over_glass = |field| GLASS.blend(field);
         for (picture, tint, texts) in [
-            (&sharp, Color32::TRANSPARENT, &[TEXT, MUTED, CYAN, WARN][..]),
-            (&sharp, SURFACE_2, &[TEXT]),
-            (&sharp, SURFACE_3, &[TEXT]),
-            (&blurred, GLASS, &[TEXT, MUTED, CYAN, WARN, GOOD, BAD]),
-            (&blurred, over_glass(SURFACE_2), &[TEXT, MUTED, WARN]),
-            (&blurred, over_glass(SURFACE_3), &[TEXT, WARN]),
-            (&blurred, GLASS_BAD, &[TEXT, BAD]),
-            (&blurred, GLASS_WARN, &[TEXT, WARN]),
-            (&blurred, GLASS_STOP.blend(SURFACE_2), &[Color32::WHITE]),
-            (&blurred, GLASS_ON.blend(SURFACE_2), &[Color32::WHITE]),
-            (&blurred, GLASS_TAB, &[Color32::WHITE]),
+            (sharp, Color32::TRANSPARENT, &[TEXT, MUTED, CYAN, WARN][..]),
+            (sharp, SURFACE_2, &[TEXT]),
+            (sharp, SURFACE_3, &[TEXT]),
+            (blurred, GLASS, &[TEXT, MUTED, CYAN, WARN, GOOD, BAD]),
+            (blurred, over_glass(SURFACE_2), &[TEXT, MUTED, WARN]),
+            (blurred, over_glass(SURFACE_3), &[TEXT, WARN]),
+            (blurred, GLASS_BAD, &[TEXT, BAD]),
+            (blurred, GLASS_WARN, &[TEXT, WARN]),
+            (blurred, GLASS_STOP.blend(SURFACE_2), &[Color32::WHITE]),
+            (blurred, GLASS_ON.blend(SURFACE_2), &[Color32::WHITE]),
+            (blurred, GLASS_TAB, &[Color32::WHITE]),
         ] {
-            let ImageData::Color(image) = picture;
             for &text in texts {
-                let worst = image.pixels.iter().map(|p| contrast(text, p.blend(tint))).fold(99.0, f32::min);
+                let worst = picture.iter().map(|p| contrast(text, p.blend(tint))).fold(99.0, f32::min);
                 assert!(worst >= 4.5, "{text:?} on {tint:?}: {worst}");
             }
         }
@@ -532,26 +329,11 @@ mod tests {
 
     #[test]
     fn an_empty_screen_draws_nothing() {
-        let glass = Glass::load(&Context::default());
         let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(80.0, 40.0));
-        assert!(meshes(glass.backdrop(&Flow::new(Rect::ZERO, 0.0))).iter().all(|m| m.is_empty()));
-        assert_eq!(glass.panel(&Flow::new(Rect::ZERO, 0.0), rect, 8.0, Color32::BLACK), Shape::Noop);
-        assert_eq!(meshes(glass.backdrop(&Flow::new(rect, 0.0))).len(), 1);
+        let none = glass(Rect::ZERO);
+        assert_eq!(none.backdrop(), Shape::Noop);
+        assert_eq!(none.panel(rect, 8.0, Color32::BLACK), Shape::Noop);
         assert_eq!(beam(Rect::ZERO, 8.0, 0.0), Shape::Noop);
         assert_eq!(meshes(beam(rect, 99.0, 0.0)).len(), 1);
-    }
-
-    #[test]
-    fn the_flow_is_slow_and_smooth_even_after_weeks() {
-        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1180.0, 680.0));
-        for start in [0.0, 100.0, 3_000_000.0] {
-            for i in 0..200 {
-                let pos = pos2(5.9 * i as f32, 3.4 * i as f32);
-                let time = start + 0.37 * f64::from(i);
-                let (a, b) = (Flow::new(screen, time).at(pos).0, Flow::new(screen, time + 1.0 / 60.0).at(pos).0);
-                assert!(a.distance(b) < 0.001, "{time}: {a:?} {b:?}");
-                assert!(a.x > 0.0 && a.x < 1.0 && a.y > 0.0 && a.y < 1.0, "{a:?} touches the edge of the picture");
-            }
-        }
     }
 }

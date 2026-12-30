@@ -6,6 +6,7 @@
 #[cfg(not(windows))]
 compile_error!("virtual-joystick targets Windows 10/11 only");
 
+mod backdrop;
 mod config;
 mod engine;
 mod glass;
@@ -18,6 +19,7 @@ mod ui;
 
 use eframe::egui;
 use windows_sys::Win32::Foundation::RECT;
+use windows_sys::Win32::Graphics::Dwm::{DwmFlush, DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, SystemParametersInfoW, MB_ICONERROR, SPI_GETCLIENTAREAANIMATION, SPI_GETWORKAREA};
 
 /// Position and inner size of the window: centred in the part of the screen that the
@@ -50,6 +52,23 @@ fn animations_on() -> bool {
     on != 0
 }
 
+/// Sleeps until Windows puts the next picture on the screen. The graphics driver could wait for
+/// that too, but some keep a processor core busy all the while. False when Windows cannot say.
+fn next_picture() -> bool {
+    // SAFETY: it has no preconditions.
+    unsafe { DwmFlush() >= 0 }
+}
+
+/// Gives the title bar the colour of the backdrop's top edge.
+fn dark_title_bar() {
+    let window = single::window(TITLE);
+    // Dark is all that Windows 10 can do; it refuses the colour (blue, green, red).
+    for (what, value) in [(DWMWA_USE_IMMERSIVE_DARK_MODE, 1u32), (DWMWA_CAPTION_COLOR, 0x001A_0803)] {
+        // SAFETY: both settings read four bytes; a missing window only makes the call fail.
+        unsafe { DwmSetWindowAttribute(window, what as u32, (&raw const value).cast(), 4) };
+    }
+}
+
 /// The release build has no console, so a startup failure needs a window.
 fn error_box(text: &str) {
     let (text, title) = (single::wide(text), single::wide(TITLE));
@@ -70,7 +89,7 @@ fn main() -> eframe::Result {
     let loaded = config::load(&path);
 
     let (position, size) = place(work_area());
-    let options = eframe::NativeOptions {
+    let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(TITLE)
             .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).expect("icon.png is valid"))
@@ -79,6 +98,7 @@ fn main() -> eframe::Result {
             .with_min_inner_size(MIN_SIZE),
         ..Default::default()
     };
+    options.glow_options.vsync = false; // see next_picture
     let result = eframe::run_native(
         TITLE,
         options,

@@ -23,21 +23,41 @@ const TRAVEL: f32 = 17.0;
 pub struct Art {
     pad: TextureHandle,
     knob: TextureHandle,
+    shadow: TextureHandle,
 }
 
 impl Art {
     pub fn load(ctx: &egui::Context) -> Self {
-        let tex = |name: &str, png: &[u8]| {
-            let img = image::load_from_memory(png).expect("embedded picture").into_rgba8();
+        let open = |png: &[u8]| image::load_from_memory(png).expect("embedded picture").into_rgba8();
+        let tex = |name: &str, img: &image::RgbaImage| {
             let size = [img.width() as usize, img.height() as usize];
             let options = TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear));
-            ctx.load_texture(name, ColorImage::from_rgba_unmultiplied(size, &img), options)
+            ctx.load_texture(name, ColorImage::from_rgba_unmultiplied(size, img), options)
         };
+        let pad = open(include_bytes!("../assets/pad.png"));
         Self {
-            pad: tex("pad", include_bytes!("../assets/pad.png")),
-            knob: tex("knob", include_bytes!("../assets/knob.png")),
+            shadow: tex("shadow", &shadow(&pad)),
+            pad: tex("pad", &pad),
+            knob: tex("knob", &open(include_bytes!("../assets/knob.png"))),
         }
     }
+}
+
+/// How far the soft shadow reaches past the picture on each side, as a share of its width.
+const SHADOW_REACH: f32 = 0.12;
+
+/// The outline of the controller, blurred, on a small page with room around it.
+fn shadow(pad: &image::RgbaImage) -> image::RgbaImage {
+    const WIDTH: u32 = 130;
+    let height = WIDTH * pad.height() / pad.width();
+    let room = (SHADOW_REACH * WIDTH as f32) as u32;
+    let small = image::imageops::thumbnail(pad, WIDTH, height);
+    let page = image::RgbaImage::from_fn(WIDTH + 2 * room, height + 2 * room, |x, y| {
+        let inside = |at: u32, size: u32| at.checked_sub(room).filter(|at| *at < size);
+        let cover = inside(x, WIDTH).zip(inside(y, height)).map_or(0, |(x, y)| small.get_pixel(x, y)[3]);
+        image::Rgba([0, 0, 0, cover])
+    });
+    image::imageops::blur(&page, 5.0)
 }
 
 struct View {
@@ -61,6 +81,9 @@ pub fn show(ui: &mut Ui, art: &Art, rect: Rect, out: &Output) -> Screen {
     let area = Rect::from_center_size(rect.center(), SIZE * k);
     let v = View { min: area.min, k };
     let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+    // The light comes from above, and the controller floats: its shadow falls lower.
+    let shadow = area.expand(SHADOW_REACH * area.width()).translate(vec2(0.0, 0.045 * area.width()));
+    ui.painter().image(art.shadow.id(), shadow, uv, Color32::from_black_alpha(170));
     ui.painter().image(art.pad.id(), area, uv, Color32::WHITE);
 
     let mut s = Screen::default();

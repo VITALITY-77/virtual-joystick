@@ -5,8 +5,8 @@ https://sketchfab.com/3d-models/ps5-controller-b7bb9c5102a04cb0b1966c6d02bad7d6
 in the copy that is split into named parts (github.com/Kollynce/dualsense-controller,
 controller/dualsense.glb, sha256 starts with SOURCE).
 
-What is changed: a round key with a silver V takes the place of the logo, the old pictures
-are replaced by a black-to-blue paint and fresh key symbols, and the materials are new.
+What is changed: a silver V with wings takes the place of the logo, the old pictures are
+replaced by a glossy black-to-blue paint and fresh key symbols, and the materials are new.
 
     python paint_model.py dualsense.glb        (needs numpy and pillow)
 """
@@ -23,10 +23,12 @@ from PIL import Image, ImageDraw
 
 HERE = Path(__file__).parent
 SOURCE = "e55e172f3a670476"
-BLUE = np.array([0.0, 0.70, 0.94])  # sRGB
-BLACK = np.array([0.02, 0.022, 0.028])
-SYMBOL = (64, 190, 246)
-HOME = (0.0, 0.055, 0.691, 13.96)  # the round key: its middle, and how far it leans back
+BLUE = np.array([0.0, 0.57, 0.94])  # sRGB
+DEEP = np.array([0.0, 0.16, 0.62])  # between black and blue, or the fade would look grey
+BLACK = np.array([0.016, 0.017, 0.022])
+SYMBOL = (70, 200, 255)
+STICK = (0.8345, -0.0035)  # the middle of the right stick; the left one mirrors it
+HOME = (0.0, 0.040, 0.691, 13.96)  # the emblem: its middle, and how far the front leans back
 
 # The paint is laid on from the front: this area of the model is one picture.
 X0, X1, Y0, Y1 = -2.7, 2.7, -1.8, 1.8
@@ -50,12 +52,13 @@ def png(picture):
 
 
 def fade():
-    """Black at the top, blue from the sticks down."""
+    """Black at the top, blue from the sticks down, through a deep blue."""
     h, w = round((Y1 - Y0) * PX), 8
     y = Y1 - (np.arange(h) + 0.5) / PX
-    t = np.clip((0.80 - y) / (0.80 - -0.22), 0, 1)
-    t = (t * t * (3 - 2 * t))[:, None] ** 1.25
-    c = srgb(linear(BLACK) * (1 - t) + linear(BLUE) * t) * 255
+    smooth = lambda hi, lo: (lambda t: t * t * (3 - 2 * t))(np.clip((hi - y) / (hi - lo), 0, 1))[:, None]
+    deep, blue = smooth(0.95, 0.20), smooth(0.70, -0.30)
+    c = linear(BLACK) * (1 - deep) + linear(DEEP) * deep
+    c = srgb(c * (1 - blue) + linear(BLUE) * blue) * 255
     # A little noise hides the steps of 8-bit colours.
     c = c[:, None, :] + np.random.default_rng(1).uniform(0, 1, (h, w, 1))
     return Image.fromarray(np.clip(c, 0, 255).astype("u1"))
@@ -116,27 +119,42 @@ def shell():
     return p
 
 
-def material(name, color=(1, 1, 1), rough=0.3, coat=0.0, picture=None, glow=None, metal=0.0):
+def sticks():
+    """The heads of the sticks: a groove around the hollow middle, and grip all around the rim."""
+    w, h = round((X1 - X0) * PX), round((Y1 - Y0) * PX)
+    y, x = np.mgrid[0:h, 0:w]
+    x, y = np.abs(X0 + (x + 0.5) / PX) - STICK[0], Y1 - (y + 0.5) / PX - STICK[1]
+    r, turn = np.hypot(x, y), np.arctan2(y, x)
+    inside = lambda lo, hi: np.clip(np.minimum(r - lo, hi - r) / 0.004 + 0.5, 0, 1)
+    grip = inside(0.262, 0.40) * np.clip(0.5 + 1.6 * np.cos(56 * turn), 0, 1) * 0.75
+    dark = np.maximum(inside(0.168, 0.182), grip)[..., None]
+    c = srgb(linear(BLUE) * (1 - dark) + linear(DEEP) * 0.55 * dark) * 255
+    return Image.fromarray(np.clip(c, 0, 255).astype("u1"))
+
+
+def material(name, color=(1, 1, 1), rough=0.3, coat=None, picture=None, glow=None, metal=0.0):
     m = {"name": name, "pbrMetallicRoughness": {"baseColorFactor": [*map(float, linear(color)), 1.0], "metallicFactor": metal, "roughnessFactor": rough}}
     if picture is not None:
         m["pbrMetallicRoughness"]["baseColorTexture"] = {"index": picture}
-    if coat:
-        m["extensions"] = {"KHR_materials_clearcoat": {"clearcoatFactor": coat, "clearcoatRoughnessFactor": 0.05}}
+    if coat is not None:  # a clear lacquer, this rough
+        m["extensions"] = {"KHR_materials_clearcoat": {"clearcoatFactor": 1.0, "clearcoatRoughnessFactor": coat}}
     if glow:
         m["emissiveFactor"] = list(glow)
     return m
 
 
 MATERIALS = [
-    material("shell", rough=0.32, coat=1.0, picture=0),
-    material("keys", rough=0.25, coat=1.0, picture=1),
-    material("touchpad", BLACK, 0.3, 0.6),
-    material("sticks", BLUE, 0.42),
-    material("triggers", (0.075, 0.078, 0.085), 0.42),
+    material("shell", rough=0.3, coat=0.06, picture=0),
+    material("keys", rough=0.25, coat=0.10, picture=1),
+    material("touchpad", BLACK, 0.3, 0.24),
+    material("sticks", rough=0.33, picture=2),
+    material("triggers", (0.022, 0.023, 0.028), 0.3, 0.12),
+    material("wells", (0.02, 0.021, 0.027), 0.3, 0.10),
     material("metal", (0.42, 0.45, 0.5), 0.3),
-    material("silver", (0.93, 0.94, 0.96), 0.22, metal=1.0),
+    material("silver", (0.97, 0.975, 0.985), 0.42, metal=1.0),
+    material("edge", (0.012, 0.014, 0.02), 0.3, 0.10),
     material("dark", (0.012, 0.014, 0.02), 0.5),
-    material("light", (0.03, 0.03, 0.4), 0.5, glow=(0.12, 0.15, 1.0)),
+    material("light", (0.03, 0.03, 0.4), 0.5, glow=(0.05, 0.16, 1.0)),
 ]
 INDEX = {m["name"]: i for i, m in enumerate(MATERIALS)}
 
@@ -153,7 +171,9 @@ def paint_for(name):
         return "light"
     if name.startswith(("l1", "r1", "l2", "r2")):
         return "triggers"
-    if "stick-well" in name or "stick__" in name:
+    if "stick-well" in name:
+        return "wells"
+    if "stick__" in name:
         return "sticks"
     if name.startswith("mute__button"):
         return "metal"
@@ -169,47 +189,94 @@ def on_the_front(at, normal):
     return at @ lie + HOME[:3], normal @ lie
 
 
-def home_key():
-    """The round key: a flat top with a soft rim."""
-    rings = [(0.0, 0.030), (0.172, 0.030), (0.184, 0.0285), (0.194, 0.023), (0.200, 0.014), (0.203, 0.0), (0.203, -0.08)]
-    n = 72
-    turn = np.linspace(0, 2 * np.pi, n, endpoint=False)
-    at = np.array([(r * np.cos(a), r * np.sin(a), z) for r, z in rings for a in turn])
-    lean = np.radians([0, 0, 18, 45, 72, 90, 90])  # of the surface at each ring
-    normal = np.array([(np.sin(s) * np.cos(a), np.sin(s) * np.sin(a), np.cos(s)) for s in lean for a in turn])
-    corners = []
-    for k in range(len(rings) - 1):
-        for i in range(n):
-            a, b, c, d = k * n + i, k * n + (i + 1) % n, (k + 1) * n + i, (k + 1) * n + (i + 1) % n
-            corners += [(a, c, d), (a, d, b)]
-    return *on_the_front(at, normal), np.array(corners)
+# The V in its own units, about 2 wide: the left arms of the wings and of the small v between
+# them. Outer and inner point at the top, inner and outer point at the bottom.
+BLADES = [
+    ((-1.12, 0.86), (-0.52, 0.60), (0.0, -0.30), (0.0, -0.95)),
+    ((-0.40, 0.60), (-0.17, 0.50), (0.0, 0.18), (0.0, -0.12)),
+]
+EMBLEM = 0.20  # model units per unit of the V
 
 
-def emblem():
-    """A silver V with a small v inside it, cut like a blade: every arm has a ridge along its middle."""
-    low = 0.026
-    faces = []
-    # Per letter: outer and inner end of an arm, outer and inner point at the bottom, height of the ridge.
-    for out, inn, tip, crotch, high in (
-        ((0.152, 0.112), (0.088, 0.112), (0.0, -0.145), (0.0, -0.035), 0.078),
-        ((0.063, 0.112), (0.029, 0.112), (0.0, 0.008), (0.0, 0.060), 0.056),
-    ):
-        ridge_top = ((out[0] + inn[0]) / 2 - 0.004, out[1] - 0.012, high)
-        ridge_low = (0.0, (tip[1] + crotch[1]) / 2, high)
-        o, i, t, c = (*out, low), (*inn, low), (*tip, low), (*crotch, low)
-        for flat in ([o, ridge_top, ridge_low, t], [ridge_top, i, c, ridge_low], [o, i, ridge_top]):
-            faces += [flat, [(-x, y, z) for x, y, z in reversed(flat)]]
+def grown(flat, by):
+    """The outline of a flat shape, moved outwards."""
+    flat = np.array(flat, float)
+    side = np.roll(flat, -1, 0) - flat
+    out = np.stack([-side[:, 1], side[:, 0]], 1) / np.linalg.norm(side, axis=1)[:, None]
+    x, y = flat.T
+    if np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y) > 0:
+        out = -out
+    before = np.roll(out, 1, 0)
+    return flat + by * (out + before) / (1 + np.sum(out * before, 1))[:, None]
+
+
+def solid(faces):
+    """Flat faces -> places, directions and corners. Every face looks away from the V's inside."""
     at, normal, corners = [], [], []
-    for flat in faces:
+    for flat, inside in faces:
         flat = np.array(flat)
         out = np.cross(flat[1] - flat[0], flat[2] - flat[0])
-        if out[2] < 0:
+        if np.dot(out, flat.mean(0) - inside) < 0:
             flat, out = flat[::-1], -out
         first = len(at)
         at.extend(flat)
         normal.extend([out / np.linalg.norm(out)] * len(flat))
         corners += [(first, first + k, first + k + 1) for k in range(1, len(flat) - 1)]
     return *on_the_front(np.array(at), np.array(normal)), np.array(corners)
+
+
+def emblem(blade):
+    """A silver V, cut like a blade: every arm has a ridge along its middle."""
+    faces = []
+    out, inn, crotch, tip = np.array(blade) * EMBLEM
+    high = 0.022 + 0.17 * abs(inn[0] - out[0])
+    up = lambda p, z=0.022: (*p, z)
+    ridge_top, ridge_low = up((out * 0.5 + inn * 0.5) * (1, 0.93), high), up((crotch + tip) / 2, high)
+    for flat in ([up(out), ridge_top, ridge_low, up(tip)], [ridge_top, up(inn), up(crotch), ridge_low], [up(out), up(inn), ridge_top]):
+        inside = np.array([*(out + inn + crotch + tip) / 4, 0.0])
+        for flip in ((1, 1, 1), (-1, 1, 1)):
+            faces.append((np.array(flat) * flip, inside * flip))
+    return solid(faces)
+
+
+def patch(at, normal):
+    """Closes the hole that the old logo leaves in the shell: a plate that follows the shell around it."""
+    near = (np.abs(at[:, 0]) < 0.34) & (np.abs(at[:, 1] - 0.05) < 0.20) & (normal[:, 2] > 0.9)
+    terms = lambda x, y: np.stack([np.ones_like(x), x, y, x * x, x * y, y * y], 1)
+    at, normal = at[near], normal[near]
+    fit = lambda keep, what: np.linalg.lstsq(terms(*at[keep, :2].T), what[keep], None)[0]
+    k = fit(slice(None), at[:, 2])
+    on = np.abs(terms(*at[:, :2].T) @ k - at[:, 2]) < 0.01  # without the walls of the hole
+    k, turned = fit(on, at[:, 2]), fit(on, normal)
+    n, rings = 64, 8
+    turn = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    x, y = (np.concatenate([r / rings * f(turn) * size for r in range(1, rings + 1)]) for f, size in ((np.cos, 0.215), (np.sin, 0.165)))
+    x, y = np.append(x, 0), np.append(y, 0) + 0.05
+    places = np.column_stack([x, y, terms(x, y) @ k + 0.0006])
+    out = terms(x, y) @ turned  # mirrors the lamps just as the shell around it
+    corners = [(n * rings, i, (i + 1) % n) for i in range(n)]
+    for r in range(rings - 1):
+        for i in range(n):
+            a, b = r * n + i, r * n + (i + 1) % n
+            corners += [(a, a + n, b + n), (a, b + n, b)]
+    return places, out / np.linalg.norm(out, axis=1)[:, None], np.array(corners)
+
+
+def emblem_edge():
+    """The black rim under the V, which sets it off from the blue."""
+    faces = []
+    for blade in BLADES:
+        low, high = (grown(np.array(blade) * EMBLEM, by) for by in (0.015, 0.008))
+        for flat in (low, high):  # both arms end on the middle line
+            for top, end in ((0, 3), (1, 2)):
+                flat[end] = flat[top] + (flat[end] - flat[top]) * flat[top][0] / (flat[top][0] - flat[end][0])
+        rings = [np.column_stack([low, np.full(4, -0.06)]), np.column_stack([low, np.full(4, 0.010)]), np.column_stack([high, np.full(4, 0.020)])]
+        inside = np.array([*np.mean(low, 0), -0.03])
+        for flip in ((1, 1, 1), (-1, 1, 1)):
+            faces.append((rings[-1] * flip, inside * flip))
+            for a, b in zip(rings, rings[1:]):
+                faces += [(np.array([a[i], a[(i + 1) % 4], b[(i + 1) % 4], b[i]]) * flip, inside * flip) for i in range(4)]
+    return solid(faces)
 
 
 def main():
@@ -240,31 +307,33 @@ def main():
         accessors.append({"bufferView": add(a.tobytes(), target), "componentType": component, "count": len(a), "type": kind, **more})
         return len(accessors) - 1
 
-    parts = [("home__button", "keys", *home_key()), ("emblem", "silver", *emblem())]
+    parts = [("emblem__wings", "silver", *emblem(BLADES[0])), ("emblem__heart", "silver", *emblem(BLADES[1])), ("emblem__edge", "edge", *emblem_edge())]
     for node in old["nodes"]:
         if "mesh" in node and (paint := paint_for(node["name"])):
             part, = old["meshes"][node["mesh"]]["primitives"]
             shape = [read(part["attributes"][k]) for k in ("POSITION", "NORMAL")]
             parts.append((node["name"].split("__Object")[0], paint, *shape, read(part["indices"])))
+            if node["name"].startswith("black-front-shell"):
+                parts.append(("shell-patch", "shell", *patch(*shape)))
 
     nodes, meshes = [], []
     for name, paint, at, normal, corners in parts:
         at, normal = at.astype("<f4"), normal.astype("<f4")
         uv = np.stack([(at[:, 0] - X0) / (X1 - X0), (Y1 - at[:, 1]) / (Y1 - Y0)], 1).astype("<f4")
-        if paint == "shell":
+        if paint == "shell" and name != "shell-patch":
             uv[normal[:, 2] < 0, 0] = 0.001  # only the paint reaches the back, not the marks
         corners = corners.astype("<u4" if len(at) > 65535 else "<u2")
         attributes = {
             "POSITION": accessor(at, "VEC3", 5126, 34962, min=at.min(0).tolist(), max=at.max(0).tolist()),
             "NORMAL": accessor(normal, "VEC3", 5126, 34962),
         }
-        if paint in ("shell", "keys"):
+        if paint in ("shell", "keys", "sticks"):
             attributes["TEXCOORD_0"] = accessor(uv, "VEC2", 5126, 34962)
         indices = accessor(corners.reshape(-1, 1), "SCALAR", 5123 if corners.dtype == "<u2" else 5125, 34963)
         meshes.append({"name": name, "primitives": [{"attributes": attributes, "indices": indices, "material": INDEX[paint]}]})
         nodes.append({"name": name, "mesh": len(meshes) - 1})
 
-    images = [{"name": k, "mimeType": "image/png", "bufferView": add(png(p))} for k, p in (("shell", shell()), ("keys", symbols()))]
+    images = [{"name": k, "mimeType": "image/png", "bufferView": add(png(p))} for k, p in (("shell", shell()), ("keys", symbols()), ("sticks", sticks()))]
     nodes.append({"name": "controller", "children": list(range(len(nodes)))})
     new = {
         "asset": {
@@ -282,7 +351,7 @@ def main():
         "nodes": nodes,
         "meshes": meshes,
         "materials": MATERIALS,
-        "textures": [{"source": 0, "sampler": 0}, {"source": 1, "sampler": 0}],
+        "textures": [{"source": i, "sampler": 0} for i in range(len(images))],
         "samplers": [{"magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071}],
         "images": images,
         "accessors": accessors,
